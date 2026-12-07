@@ -11,23 +11,6 @@
 // 대상 앱: 환경변수 KAKAO_BUNDLE_ID(기본 com.kakao.KakaoTalkMac), KAKAO_PID(있으면 그 PID 하나만, 번들 ID가 다르면 멈춤).
 // 출력: 한 줄 JSON {ok, step, view, front0, front1, ...}. 실제 전송 성공 판정은 이 출력이 아니라 DB의 새 행 type.
 ObjC.import('Foundation');
-ObjC.import('CoreGraphics');
-
-// 열기 시트·확인 시트가 뜨면서 채팅 창이 사용자가 보던 창 위로 올라올 때가 있다(2026-11-18: Aside가 맨 앞일 때 올라왔고
-// Ghostty가 맨 앞일 때는 아래에 머물렀다). 화면 맨 위 보통 창이 카톡 것이고 카톡이 맨 앞 앱이 아니면, 그 순간 맨 앞 앱의
-// 초점 창을 다시 맨 위로 올린다(kakao-open-ui.js와 같은 함수). 시트는 뒤에 있어도 접근성으로 누를 수 있다.
-function restoreFront(se, p) {
-  try {
-    const front = se.processes.whose({ frontmost: true })()[0];
-    const pid = p.unixId();
-    if (front.unixId() === pid) return null;
-    const windows = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0)));
-    const top = windows.find((w) => w.kCGWindowLayer === 0);
-    if (!top || top.kCGWindowOwnerPID !== pid) return false;
-    front.attributes.byName('AXFocusedWindow').value().actions.byName('AXRaise').perform();
-    return true;
-  } catch (e) { return null; }
-}
 
 function kakaoProcess(se) {
   const env = $.NSProcessInfo.processInfo.environment;
@@ -168,10 +151,8 @@ function run(argv) {
   const [title, mode, ...names] = argv;
   const se = Application('System Events');
   const out = { ok: false, step: '', front0: frontName(se) };
-  let app = null;
   const done = (o) => {
     Object.assign(out, o);
-    if (app) { delay(0.3); const raised = restoreFront(se, app); if (raised !== null) out.frontRaised = raised; }
     out.front1 = frontName(se);
     return JSON.stringify(out);
   };
@@ -198,8 +179,6 @@ function run(argv) {
     btn.actions.byName('AXPress').perform();
     const panel = waitFor(() => (w.sheets.length ? w.sheets[0] : null), 40, 0.1);
     if (!panel) return done({ step: 'NO_OPEN_PANEL' });
-    app = p;
-    restoreFront(se, p);
     const sg = panel.uiElements[0];
     const cancelPanel = () => { try { sg.buttons.byName('취소').actions.byName('AXPress').perform(); } catch (e) {} };
 
@@ -270,7 +249,6 @@ function run(argv) {
       try { const b = w.sheets[0].buttons.name(); return b.indexOf(want) >= 0 || (b.indexOf('취소') >= 0 && b.indexOf('열기') < 0 && !w.sheets[0].uiElements[0].popUpButtons.length) ? b : null; } catch (e) { return null; }
     }, 40, 0.15);
     if (!confirm) { cancelPanel(); return done({ step: 'NO_CONFIRM_SHEET' }); }
-    restoreFront(se, p);
     out.sheetButtons = confirm;
     const sheet = w.sheets[0];
     if (mode === 'check' || confirm.indexOf(want) < 0) {

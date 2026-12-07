@@ -335,7 +335,7 @@ python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --phot
 python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo a.jpg --attach report.pdf --me <USER_ID> --send
 # 사진 여러 장을 「사진 N장」 묶음 하나로: --photo를 여러 번(열기 시트에서 함께 고른다 — 카톡이 앞으로 안 온다)
 python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo 1.jpg --photo 2.jpg --me <USER_ID> --send
-# 「파일전송」 길이 안 될 때만 --paste (클립보드 붙여넣기 — 카톡이 몇 초 앞으로 온다)
+# 예전 --paste 호출도 같은 「파일전송」 길을 쓴다(클립보드·앞 앱 변경 없음)
 # 카카오 이모티콘(§8-6): DB attachment의 path 그대로
 python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --emoticon 2222021.emot_003.png --me <USER_ID> --send
 # 닫힌 창 열기(§8-2): 열기만, 또는 보내기 전에 닫혀 있으면 열기
@@ -365,7 +365,7 @@ python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file
 | `FAIL EMOTICON_ITEM_NOT_OWNED`·`EMOTICON_NOT_IN_GRID`·`EMOTICON_CELL_NOT_PRESSED` | 그 상품이 이 맥 이모티콘 창에 없거나, 그 순번 칸이 격자에 없거나, 칸을 누르지 못했다. 보내지 않았다 |
 | `FAIL EMOTICON_MISMATCH` | 다른 이모티콘이 나갔다. 다시 보내지 마라 — 그 방을 DB로 확인한다 |
 | `FAIL ASIDE_…` | Aside가 없거나 Computer Use가 꺼져 있거나 응답이 없다(§8-6). 보내지 않았다 |
-| `FAIL NO_OPEN_PANEL`·`FILE_NOT_IN_LIST`·`AMBIGUOUS_FILE`·`NO_FILE_VIEW` | 「파일전송」 열기 시트에서 멈췄다(§8-1). 보내지 않았다. `NO_FILE_VIEW`는 열기 시트가 아이콘·갤러리 보기일 때다 — 계층 보기나 목록 보기로 바꾸거나 `--paste` |
+| `FAIL NO_OPEN_PANEL`·`FILE_NOT_IN_LIST`·`AMBIGUOUS_FILE`·`NO_FILE_VIEW` | 「파일전송」 열기 시트에서 멈췄다(§8-1). 보내지 않았다. `NO_FILE_VIEW`는 열기 시트가 아이콘·갤러리 보기일 때다. 보기를 임의로 바꾸거나 카톡을 활성화해 우회하지 않는다 |
 | `FAIL MENTION_NOT_FOUND`·`MENTION_AMBIGUOUS`·`PICKER_NOT_SHOWN`·`WINDOW_NOT_MAIN` | 멘션 칩을 못 만들어 입력칸을 비우고 멈췄다(§8-4) |
 | `FAIL WRONG_APP`·`APP_COUNT` | `--pid`의 앱 번들 ID가 `--bundle-id`와 다르거나, 그 번들 ID 앱이 여럿 떠 있다(§8-5) |
 | `FAIL STAGE_CONFLICT` | `~/Downloads`에 같은 이름의 다른 파일이 있다. 덮지 않는다 — 파일 이름을 바꿔서 다시 |
@@ -387,7 +387,7 @@ python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file
 - `메시지 입력`·`전송`은 한국어 UI에서 확인한 이름이다. 다른 언어 UI면 `kakao-send-ui.js`의 두 문자열을 바꾼다.
 - JXA 메모: `app.read(path, {as:'utf8'})`는 null을 준다 → `$.NSString.stringWithContentsOfFileEncodingError`로 읽는다.
 
-### 8-1. 사진·파일은 「파일전송」 단추로 뒤에서 보낸다 — `kakao-attach-ui.js`(묶음도 여기서 함께 고르기, 또는 `--paste`의 `kakao-clip-ui.js`)
+### 8-1. 사진·파일은 「파일전송」 단추로 뒤에서 보낸다 — `kakao-attach-ui.js`(묶음도 여기서 함께 고르기)
 
 - **기본 길(뒤에서)**: 채팅 창의 「파일전송 ⌘O」 AXPress → 열기 시트 → 사이드바 「다운로드」 선택 → 그 이름의 파일을 골라 「열기」(계층 보기는 그 열 목록의 `AXSelectedChildren`, 목록 보기는 목록의 `AXSelectedRows`를 AX C API로 바꿔 고른다) → 확인 시트 「N개 전송」. 마우스·키보드·클립보드를 쓰지 않고 카톡을 앞으로 띄우지 않는다. 시트는 채팅 창에 붙어 뜨고 사용자가 보던 창 아래에 머문다(2026-11-18 나와의 채팅에 사진 1장: 6.2초, DB type 2, 맨 앞 앱·창 그대로).
 - **사진 여러 장 묶음도 이 길로 된다**: `kakao-attach-ui.js <창> send a.png b.png …`처럼 이름을 여러 개 주면 열기 시트에서 한 번에 함께 골라(계층 보기는 그 열 목록 `AXSelectedChildren`에, 목록 보기는 `AXSelectedRows`에 배열을 AX C API로 넣는다) 「N개 전송」을 누른다. 카톡이 「사진 N장」 묶음 하나(type 27)로 보낸다 — 2026-11-24 복제본 카톡의 나와의 채팅에 2장·4장(계층 보기, 닫힌 창을 연 뒤 포함) 모두 type 27, 맨 앞 앱·맨 위 창 그대로, 클립보드 안 씀. 「묶어보내기」 안내 시트가 뜨면 「확인」을 누른다(아직 한 번도 안 떴다). 목록 보기도 된다: 2026-11-24 복제본 카톡 나와의 채팅에 2장 두 번 type 27, 1장 type 2, 맨 앞 앱·맨 위 창 그대로(예전엔 System Events로 `AXSelectedRows`를 넣어 무시됐다 — 2026-10-18).
@@ -397,19 +397,17 @@ python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file
 - `--attach`로 보낸 mp4는 동영상(type 3)이 아니라 파일(type 18)로 들어간다(2026-11-23 실측, 크기는 원본과 같음).
 - 열기 시트는 마지막에 쓴 폴더·보기 방식으로 열린다. 계층 보기와 목록 보기를 다루고, 아이콘·갤러리 보기면 보기 방식을 바꾸지 않고 `NO_FILE_VIEW`로 멈춘다. 경로 입력(⇧⌘G)은 카톡 PID로 키를 보내도 먹지 않았다 — 그래서 파일은 `~/Downloads` 바로 아래에 있어야 한다(아래 복사 규칙). 이 길을 쓰면 열기 시트가 기억하는 폴더가 「다운로드」로 바뀐다.
 - **열기 시트 보기 방식은 앱별이 아니라 맥 전체 설정이다**(`defaults -g`의 `NSNavPanelFileListModeForOpenMode2`·`NSNavPanelFileLastListModeForOpenModeKey`). 한 앱에서 바꾸면 다른 앱 열기 창도 그 보기로 열린다 — 2026-11-24 복제본 카톡에서 목록 보기로 바꾼 동안 카톡 앱 열기 시트도 목록 보기로 열렸다. 스크립트는 보기를 바꾸지 않는다. 시험으로 바꿔야 하면 시트의 `AXMenuButton`(도움말 「아이콘, 목록 또는 계층으로 보고…」, 설명이 지금 보기 이름) AXPress → 그 아래 `AXMenu`의 「아이콘」·「목록」·「열」(계층 보기) AXPress, 끝나면 원래 보기로 되돌린다.
-- 「파일전송」을 직접 누르는 새 스크립트는 시트가 뜬 뒤 `restoreFront`(`kakao-attach-ui.js`)를 꼭 부른다. 안 부르면 열기 시트·채팅 창이 사용자가 보던 창 위로 올라와 머문다(2026-11-24 보기 바꾸기 탐색 스크립트: 열기 시트 40초·채팅 창 11초가 사용자의 Discord 창보다 위, 앱은 앞으로 안 옴).
-- **`--paste` 길(클립보드 붙여넣기, `kakao-clip-ui.js`)**: 「파일전송」 길이 안 될 때(예: 열기 시트가 아이콘·갤러리 보기라 `NO_FILE_VIEW`) 쓴다. 사진 여러 장은 여기서도 묶음 하나(type 27)다. 카톡이 몇 초 앞으로 온다.
-- `--paste` 순서: 클립보드를 통째로 저장 → NSPasteboard에 파일 URL·`NSFilenamesPboardType` → 카톡을 잠깐 앞으로, 그 창 AXRaise, 입력칸(`메시지 입력`) 초점 → 메뉴 「편집 → 붙여넣기」 AXPress → 확인 시트 「N개 전송」 → (사진 여러 장이면 「묶어보내기」 안내 시트 「확인」) → 쓰던 앱을 다시 앞으로 → 클립보드 되돌림. 성공은 DB의 새 행 type으로만 판정한다(사진 2, 파일 18, 여러 장 묶음 27).
-- **카톡이 맨 앞 앱일 때만** 붙여넣기가 먹는다(뒤에 있으면 아무 일도 안 한다 — 창 AXRaise·AXMain·AXFocused로도, ⌘V를 카톡 PID에만 보내도 안 됨, 2026-11-18 다시 확인). 그래서 몇 초 앞으로 띄우고, 끝나면 원래 맨 앞 앱(PID로 비교)과 원래 클립보드(모든 항목·종류)를 되돌린다. 출력 JSON의 `clipRestored`·`clipTextSame`으로 확인한다.
-- 두 길 모두 `~/Downloads` 아래 파일만 쓴다(붙여넣기는 외장 디스크 경로를 「존재하지 않는 항목」으로 본다). 그래서 `kakao-send.py`가 다른 곳의 파일을 **같은 이름으로 `~/Downloads`에 잠깐 복사**하고 끝나면 지운다. 이름을 바꾸지 않는 것은 받는 사람에게 파일 이름이 그대로 보이기 때문이다. `NOT_IN_DB`면 복사본을 남겨 두고 경로를 알려 준다.
-- `--paste`에서는 같은 종류(`--photo`끼리, `--attach`끼리)가 이어지면 한 번에 붙인다. 기본 길은 이어진 `--photo`만 한 번에 고르고 `--attach`는 하나씩 보낸다.
+- 다른 앱의 창을 `AXRaise`하거나 앱을 다시 활성화하는 `restoreFront`는 쓰지 않는다. 카톡 대상만 조작한다. 앞 앱 이름이 같다는 것만으로 입력 초점도 같다고 판정하지 않고, 실제 전송 때 입력 요소와 창 겹침을 함께 측정한다.
+- **예전 `--paste` 호출은 「파일전송」 길로 처리한다.** 클립보드를 덮어쓰고 카톡을 활성화하던 `kakao-clip-ui.js` 경로를 제거했다. 파일전송이 실패하면 그 단계에서 멈추며 활성화 방식으로 재시도하지 않는다.
+- 파일은 `~/Downloads` 아래에서 고른다. `kakao-send.py`가 다른 곳의 파일을 **같은 이름으로 `~/Downloads`에 잠깐 복사**하고 끝나면 지운다. 이름을 바꾸지 않는 것은 받는 사람에게 파일 이름이 그대로 보이기 때문이다. `NOT_IN_DB`면 복사본을 남겨 두고 경로를 알려 준다.
+- 이어진 `--photo`는 한 번에 함께 골라 묶음 하나로 보내고 `--attach`는 하나씩 보낸다. 예전 `--paste`도 동일하다.
 - `파일전송`·`다운로드`·`열기`·`편집`·`붙여넣기`(또는 `Paste`)·`메시지 입력`·`취소`·`N개 전송`·`확인`은 한국어 UI에서 확인한 이름이다.
 
 ### 8-2. 닫힌 창 열기 — `kakao-open-ui.js` (`--open`, `--open-only`)
 
 - 순서(실측): 메뉴 「창 → 채팅」 AXPress(본창을 채팅 탭으로) → 본창 목록에서 첫 글자칸이 창 제목과 같은 줄을 찾는다(카톡 26.10.0부터 첫 글자칸 앞에 방 종류가 붙어 「오픈채팅, <방 이름>」·「나와의 채팅, <내 이름>」으로 나온다 — 그 두 말을 떼고도 맞춰 본다, 2026-11-25 실측. 없으면 목록을 다른 쪽으로 바꿔 한 번 더) → **그 줄을 선택하고 Return을 카톡 PID에만 보낸다**(목록에서 한 번 클릭 → Return과 같은 길) → 그 제목의 창이 생겼는지 확인 → 목록을 바꿨으면 처음 쪽으로 되돌린다. 마우스·클립보드를 쓰지 않고 카톡을 앞으로 띄우지 않는다.
 - **줄 찾기는 목록을 다 읽지 않는다.** 느린 것은 카톡이 화면 밖 줄 내용을 내주는 쪽이다(655줄 이름을 다 읽으면 System Events로도 직접 AX로도 약 80초, 줄 하나는 화면 안 0.03초·화면 밖 0.1~0.4초). 그래서 `kakao-send.py`가 DB로 그 방의 줄 번호를 짐작해 6번째 인자 `near`로 넘기고, 스크립트는 그 근처(위아래 20줄까지)만 한 줄씩 읽는다. 근처에 없으면 예전처럼 다 읽는다. 본창 목록 순서(2026-11-18 앱 목록과 DB 대조): 묶음 줄(조용한 채팅방 type 10000, 댓글 모아보기 10001) → 상단 고정 방(`pin` 0 이상, 큰 값 먼저) → 나머지는 `NTChatRoom.lastUpdatedAt` 내림차순, 「안 읽은 방 먼저」 정렬이면 안 읽은 글이 있는 방이 그 안에서 먼저. 이 정렬 설정 값은 DB 설정 표(`NTSetting`)에 없어서 두 경우의 줄 번호를 둘 다 넘긴다(출력 `near.guess`). `vtype = 1`인 방은 본창 목록에 없다 — 조용한 채팅방이나 오픈프로필 묶음(type 9999, linkId가 같은 type 3 방들) 안에 들어 있어, `kakao-send.py --open`은 `ROOM_IN_FOLDER`로 바로 멈춘다.
-- **우클릭 메뉴(`AXShowMenu` → 「채팅방 열기」)는 차선책이다.** 메뉴를 띄우는 순간 카톡 본창이 사용자가 보던 창 위로 올라온다(2026-11-18 창 순서를 0.04초 간격으로 기록). 줄 선택 → Return은 Ghostty·Aside가 맨 앞일 때 보던 창이 맨 위 그대로였고 새 채팅 창은 그 창 바로 아래에 생겼다(Aside Computer Use로 열었을 때와 같다). Discord가 맨 앞일 때는 카톡 본창과 새 창이 그 위로 올라온 적이 있다 — 그래서 어느 길이든 끝나는 순간 화면 맨 위 창이 카톡 것이면, 그 순간 맨 앞 앱의 초점 창을 `AXRaise`로 다시 맨 위에 올린다(출력 `frontRaised`, 카톡이 맨 앞 앱이면 하지 않는다). 시작할 때 창을 잡아 두었다가 올리면, 그사이 사용자가 앱을 바꾼 경우 낡은 창이 올라가 도리어 보던 창을 가린다(같은 날 실측) — 그래서 끝나는 순간의 상태로만 판단한다. Return은 선택된 줄이 그 방 하나이고 본창이 카톡의 주 창이며 초점이 본창 목록에 있을 때만 보낸다 — PID로 보낸 키는 그 앱의 주 창·초점 요소로 가서, 채팅 창 입력칸에 들어가면 치던 글이 보내질 수 있다. 확인이 안 되면 키를 보내지 않고 우클릭 메뉴 길로 넘어간다(출력 `how: "menu"`, `returnSkipped`). 화면 밖 줄도 선택은 되므로 Return 길에는 스크롤이 필요 없다.
+- **우클릭 메뉴(`AXShowMenu` → 「채팅방 열기」)는 쓰지 않는다.** 목록 줄 선택 → Return은 선택된 줄이 그 방 하나이고 본창이 카톡의 주 창이며 초점이 본창 목록에 있을 때만 카톡 PID로 보낸다. 확인이 안 되면 키를 보내지 않고 `RETURN_<단계>`로 멈춘다. 화면 밖 줄도 선택되므로 스크롤할 필요가 없다. 다른 앱의 창을 올려 복구하지 않는다. 창 열기 중 앞 앱·입력 초점과 실제 창 겹침은 각각 측정한다.
 - **카톡 설정 「오픈채팅 목록 분리」(설정 > 채팅 > 채팅방 관리)에 따라 본창 목록 모양이 다르다.** 값은 DB `NTSetting`의 `openchatlist_issperated`(카톡 철자 그대로, `boolValue` 1=분리) — 2026-11-18 설정을 끄자 이 값이 0이 되고 `updatedRefAt`이 누른 시각으로 바뀌었다. 앱 plist에는 없다. 꺼져 있으면 채팅 탭에 「오픈채팅」 단추가 없고 한 목록에 다 있다(실측 704줄 = 채팅 655 + 오픈채팅 49) — 바꿀 것이 없다(출력 `listSide: "none"`).
 - **분리가 켜져 있으면 「채팅」·「오픈채팅」 두 쪽 중 한쪽만 보인다.** 「창 → 채팅」은 채팅 탭으로만 옮기고 지금 보이는 쪽은 그대로 두어, 오픈채팅 쪽(한 기기 49줄)일 때는 1:1·일반방·나와의 채팅 줄이 없다(예전 판은 여기서 `NOT_IN_LIST`로 멈췄다). 그래서 그 방 쪽부터 찾고, 없으면 본창의 `AXButton 채팅`·`AXButton 오픈채팅` 중 다른 쪽을 AXPress해 다시 찾는다. 그 방 쪽은 `kakao-send.py`가 `--chat-id`의 `NTChatRoom.linkId`(0보다 크면 오픈채팅)로 정해 5번째 인자 `side`로 넘긴다(env에 열쇠가 있을 때만, 없으면 지금 쪽부터). 목록을 한 번에 읽어도 느리다(2026-11-18 실측: 655줄 약 83초, 49줄 수 초 — 첫 글자칸만 `staticTexts[0]`으로 읽으면 더 느려 2분 뒤 AppleEvent 시간 초과). 그래서 줄이 있는데 이름이 없으면 두 번만 읽고 그쪽엔 없다고 본다(예전엔 12번 읽어 49줄에서도 85초). `kakao-send.py`는 창 열기를 240초까지 기다린다(예전 90초는 655줄에서 `UI_TIMEOUT`).
 - 누르기 전에 스크롤이 멈췄는지(줄 y를 0.3초 간격으로 두 번 읽어 같은지, 아니면 `ROW_NOT_SETTLED`)와 그 자리 줄 이름이 여전히 창 제목인지(아니면 `ROW_MOVED` — 새 글이 오면 목록 순서가 바뀐다) 다시 본다. 눌렀는데 그 제목 창 대신 다른 창이 생기면 `OPENED_OTHER_WINDOW`와 그 창 이름(`other`)을 낸다 — 2026-11-18 704줄 목록 시험에서 나와의 채팅을 열려다 다른 오픈채팅 창이 뜨고 그 제목 창은 안 열린 일이 한 번 있었다(같은 때 다른 프로그램도 본창을 읽고 있어 원인은 가리지 못했다). 그 방은 읽음 처리됐을 수 있으니 보고에 적는다. 보이는 쪽은 목록 이름 옆 ▼ 그림(`AXImage` 설명 `common icon triangledown dark`)의 x가 「오픈채팅」 단추 x보다 크면 오픈채팅이다(실측 채팅 127·오픈채팅 211, 단추 152). **단추의 AXHelp 「채팅 목록 전환」은 목록을 바꿔도 그대로 남을 때가 있어 판정에 쓰지 않는다**(2026-11-18 실측: 목록은 0.3초 안에 바뀌었는데 도움말은 어느 쪽이든 「오픈채팅」 단추에 붙어 있었다). 출력 `listSide`(처음 쪽)·`listSwitched`(바꾼 쪽)·`listRestored`(되돌렸는지). 바꾼 뒤 ▼가 옮겨 가지 않으면 `LIST_NOT_SWITCHED`. ▼ 설명의 `dark`는 어두운 화면에서 본 값이라 스크립트는 `common icon triangledown`으로 시작하는지만 본다.
@@ -442,7 +440,7 @@ python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file
 
 ### 8-5. 다른 카톡 앱(복제본 등) — `--bundle-id`, `--pid`
 
-- 모든 UI 스크립트(`kakao-send-ui.js`·`kakao-attach-ui.js`·`kakao-clip-ui.js`·`kakao-open-ui.js`·`kakao-reply-ui.js`·`kakao-mention-ui.js`)는 환경변수 `KAKAO_BUNDLE_ID`(기본 `com.kakao.KakaoTalkMac`)·`KAKAO_PID`로 대상 앱을 고른다. `kakao-send.py`의 `--bundle-id`·`--pid`가 이 둘을 넘긴다.
+- 모든 UI 스크립트(`kakao-send-ui.js`·`kakao-attach-ui.js`·`kakao-open-ui.js`·`kakao-reply-ui.js`·`kakao-mention-ui.js`)는 환경변수 `KAKAO_BUNDLE_ID`(기본 `com.kakao.KakaoTalkMac`)·`KAKAO_PID`로 대상 앱을 고른다. `kakao-send.py`의 `--bundle-id`·`--pid`가 이 둘을 넘긴다.
 - `--pid`를 주면 그 PID 하나만 건드리고, 그 PID의 번들 ID가 `--bundle-id`(없으면 기본값)와 다르면 `WRONG_APP`으로 멈춘다. 같은 맥에서 두 카톡(본 계정·에이전트 계정)을 띄울 때 엉뚱한 계정으로 보내지 않게 하는 장치다. PID 없이 번들 ID로 찾을 때 그 앱이 둘 이상이면 `APP_COUNT`.
 - DB 확인은 그 앱 계정의 DB여야 한다 — `KAKAO_DB_KEY`·`KAKAO_DB_PATH`·`KAKAO_USER_ID`를 그 계정 값으로 준다(§7). 복제한 앱은 컨테이너 경로가 달라 DB 경로도 다르다.
 - 시험 전송은 그 계정의 나와의 채팅에만 한다(남에게 안 나간다). 다른 방은 `--dry-run`과 이미 열린 창까지만.

@@ -86,43 +86,9 @@ function rowReturnOpen(se, p, main, list, row, title) {
   };
   if (!waitFor(focused, 10, 0.1)) return { step: 'FOCUS_NOT_CONFIRMED' };
   // 본창을 주 창·초점으로 만드는 사이 본창이 보던 창 위로 올라올 때가 있다 — 창이 열릴 때까지 그대로 두지 않고 여기서 한 번 되돌린다
-  restoreFront(se, p);
   if (!only()) return { step: 'SELECT_CHANGED' };
   const pid = p.unixId();
   for (const down of [true, false]) $.CGEventPostToPid(pid, $.CGEventCreateKeyboardEvent($(), 36, down)); // 36 = Return
-  return { step: 'PRESSED' };
-}
-
-// 창을 여는 동안 카톡 본창·새 창이 사용자가 보던 창 위로 올라올 때가 있다. 우클릭 메뉴는 늘 본창을 올리고, 줄 선택 → Return도
-// 맨 앞 앱에 따라 다르다(2026-11-18: Discord가 앞일 때 올라왔고 Ghostty·Aside가 앞일 때는 아래에 머물렀다).
-// 끝나는 순간 화면 맨 위 보통 창이 카톡 것이고 카톡이 맨 앞 앱이 아니면, 그 순간 맨 앞 앱의 초점 창을 다시 맨 위로 올린다.
-// 시작할 때 창을 잡아 두지 않는다 — 그사이 사용자가 앱을 바꾸면 낡은 창을 올려 도리어 보던 창을 가린다(같은 날 실측).
-// 돌려주는 값: true = 올려 놓음, false = 보던 창이 그대로 맨 위, null = 카톡이 맨 앞 앱이거나 확인하지 못함.
-function restoreFront(se, p) {
-  try {
-    const front = se.processes.whose({ frontmost: true })()[0];
-    const pid = p.unixId();
-    if (front.unixId() === pid) return null;
-    const windows = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0)));
-    const top = windows.find((w) => w.kCGWindowLayer === 0);
-    if (!top || top.kCGWindowOwnerPID !== pid) return false;
-    front.attributes.byName('AXFocusedWindow').value().actions.byName('AXRaise').perform();
-    return true;
-  } catch (e) { return null; }
-}
-
-function rowMenuOpen(cell) {
-  cell.actions.byName('AXShowMenu').perform();
-  const menu = waitFor(() => { try { return cell.menus.length ? cell.menus[0] : null; } catch (e) { return null; } }, 12);
-  if (!menu) return { step: 'NO_ROW_MENU' };
-  const items = menu.menuItems();
-  const openItem = items.find((m) => { try { return m.name() === '채팅방 열기'; } catch (e) { return false; } });
-  if (!openItem) {
-    const menuItems = items.map((m) => { try { return String(m.name()); } catch (e) { return ''; } });
-    try { menu.actions.byName('AXCancel').perform(); } catch (e) {}
-    return { step: 'NO_OPEN_ITEM', menuItems };
-  }
-  openItem.actions.byName('AXPress').perform();
   return { step: 'PRESSED' };
 }
 
@@ -156,11 +122,9 @@ function run(argv) {
   const out = { ok: false, step: '', title, front0: frontName(se), ms: {} };
   const lap = (k) => { out.ms[k] = Date.now() - t0; }; // 단계별 누적 시간(ms)
   let restoreList = null; // 목록 쪽을 바꿨으면 처음 쪽으로 되돌리는 함수
-  let app = null; // 본창을 건드리기 시작한 뒤의 카톡 프로세스 — 끝날 때 창 순서를 되돌릴지 본다
   const done = (o) => {
     Object.assign(out, o);
     if (restoreList) { const r = restoreList; restoreList = null; try { out.listRestored = r(); } catch (e) { out.listRestored = false; } }
-    if (app) { const raised = restoreFront(se, app); app = null; if (raised !== null) out.frontRaised = raised; }
     out.front1 = frontName(se);
     lap('end');
     return JSON.stringify(out);
@@ -200,7 +164,6 @@ function run(argv) {
       return done({ ok: !!opened, step: opened ? 'OPENED' : 'NOT_OPENED_AFTER_PRESS' });
     }
 
-    app = p;
     phase = 'tab';
     const winMenu = p.menuBars[0].menuBarItems.byName('창').menus[0];
     const chatItem = winMenu.menuItems().find((m) => { try { return m.name() === '채팅'; } catch (e) { return false; } });
