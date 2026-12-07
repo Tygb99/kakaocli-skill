@@ -277,24 +277,44 @@ function run(argv) {
     out.moves = moves;
     if (!isMedia && norm(bubble.value()) !== want) return done({ step: 'TARGET_MOVED' });
 
+    // 말풍선 메뉴는 이 채팅 창을 사용자가 보던 창 위로 올린다(조용할 때도 — 2026-11-27·12-07 실측). 메뉴를 쓴 직후 카톡을 숨겼다 바로 보이면
+    // 창이 다시 보던 창 아래로 내려가고 답장 상태는 그대로다. 단 사용자가 방금 키를 눌렀으면(KAKAO_QUIET_GATE초, 기본 15) 내려가지 않으므로
+    // 그때는 숨기지 않고 둔다 — 부른 쪽이 끝난 뒤 조용해지면 내린다. 카톡이 맨 앞 앱이면(사용자가 쓰는 중) 건드리지 않는다.
+    const lower = () => {
+      try {
+        const g = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_QUIET_GATE');
+        const gate = g.isNil() ? 15 : Number(ObjC.unwrap(g));
+        ObjC.import('CoreGraphics');
+        out.quietAtMenu = Math.round($.CGEventSourceSecondsSinceLastEventType(0, 10) * 10) / 10;
+        if (p.frontmost() || out.quietAtMenu < gate) return;
+        p.visible = false;
+        for (let i = 0; i < 25 && p.visible(); i++) delay(0.02);
+        p.visible = true;
+        for (let i = 0; i < 25 && !p.visible(); i++) delay(0.02);
+        out.lowered = true;
+      } catch (e) { out.lowered = false; }
+    };
     bubble.actions.byName('AXShowMenu').perform();
     let menu = null;
-    for (let i = 0; i < 12 && !menu; i++) { try { if (bubble.menus.length) menu = bubble.menus[0]; } catch (e) {} if (!menu) delay(0.25); }
-    if (!menu) return done({ step: 'NO_BUBBLE_MENU' });
+    for (let i = 0; i < 60 && !menu; i++) { try { if (bubble.menus.length) menu = bubble.menus[0]; } catch (e) {} if (!menu) delay(0.05); }
+    if (!menu) { lower(); return done({ step: 'NO_BUBBLE_MENU' }); }
     // 1:1·일반방 메뉴에는 「답장」, 오픈채팅 메뉴에는 「댓글」만 있다
     let names = null;
-    for (let i = 0; i < 4 && !names; i++) { try { names = menu.menuItems.name().map(String); } catch (e) { delay(0.3); } }
-    if (!names) return done({ step: 'MENU_UNREADABLE' });
+    for (let i = 0; i < 12 && !names; i++) { try { names = menu.menuItems.name().map(String); } catch (e) { delay(0.1); } }
+    if (!names) { try { menu.actions.byName('AXCancel').perform(); } catch (e) {} lower(); return done({ step: 'MENU_UNREADABLE' }); }
     const kind = names.indexOf('답장') >= 0 ? '답장' : names.indexOf('댓글') >= 0 ? '댓글' : null;
     out.kind = kind;
     if (!kind) {
       out.menuItems = names.filter((x) => x && x !== 'null');
       try { menu.actions.byName('AXCancel').perform(); } catch (e) {}
+      lower();
       return done({ step: 'NO_REPLY_ITEM' });
     }
-    try { menu.menuItems.byName(kind).actions.byName('AXPress').perform(); } catch (e) { return failClose({ step: 'MENU_PRESS_FAILED', err: String(e).slice(0, 120) }); }
+    try { menu.menuItems.byName(kind).actions.byName('AXPress').perform(); } catch (e) { lower(); return failClose({ step: 'MENU_PRESS_FAILED', err: String(e).slice(0, 120) }); }
+    // 메뉴를 고르면 메뉴는 바로 닫힌다 — 창은 답장 칸이 뜨기를 기다리지 않고 곧바로 내린다(위에 떠 있는 시간을 줄인다)
+    lower();
     let h = null;
-    for (let i = 0; i < 16 && !h; i++) { delay(0.25); h = header(); }
+    for (let i = 0; i < 40 && !h; i++) { delay(0.1); h = header(); }
     if (!h) return done({ step: 'REPLY_PANEL_NOT_SHOWN' });
     out.header = h;
     let quotes = [];

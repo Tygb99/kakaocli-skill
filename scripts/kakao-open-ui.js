@@ -1,16 +1,21 @@
 // 카카오톡 본창 채팅 목록에서 닫힌 채팅 창을 연다. 마우스·클립보드를 쓰지 않고 카톡을 앞으로 띄우지 않는다
 // (System Events 접근성 + Return 키 하나를 카톡 PID에만).
-// 사용: osascript -l JavaScript kakao-open-ui.js <창 제목> <find|open> [hint] [via] [side] [near]
-//  find : 목록에서 그 방 줄을 찾기까지만 한다(메뉴를 열지 않는다)
+// 사용: osascript -l JavaScript kakao-open-ui.js <창 제목> <find|open> [hint] [via] [side] [near] [nth]
+//  find : 목록에서 그 방 줄을 찾기까지만 한다(창을 열지 않는다)
 //  open : 창을 연다. 그 제목의 창이 이미 있으면 아무것도 누르지 않고 ALREADY_OPEN
 //  hint : 같은 이름의 방 줄이 여럿일 때, 줄의 미리보기 글이나 줄 배지 설명에 든 말로 하나를 고른다.
 //         나와의 채팅 줄 이름은 내 이름이라 내 오픈프로필 줄과 겹친다 — 배지가 나와의 채팅은 「badge me」,
 //         오픈채팅은 「badge openchat room」이므로 hint 「badge me」로 나와의 채팅을 고른다.
-//  via  : 오픈프로필로 온 1:1 대화. 본창 줄 이름은 내 오픈프로필 이름(via)이고, 그 줄의 「채팅방 열기」는 대화 창이 아니라
-//         제목 없는 「오픈프로필 대화 목록」 창을 연다. 진짜 대화 창 제목은 상대 이름(<창 제목>)이라 목록 창의 상대 줄을 한 번 더 연다.
+//  via  : 오픈프로필로 온 1:1 대화. 본창 줄 이름은 내 오픈프로필 이름(via)이고, 그 줄을 열면 대화 창이 아니라
+//         제목 없는 「오픈프로필 대화 목록」 창이 열린다. 진짜 대화 창 제목은 상대 이름(<창 제목>)이라 목록 창의 상대 줄을 한 번 더 연다.
+//         목록 창 줄도 본창과 같이 줄 선택 → Return으로 연다(2026-11-27 전엔 우클릭 메뉴라 목록 창이 보던 창 위로 올라왔다).
+// 우클릭(AXShowMenu) 메뉴는 쓰지 않는다 — 메뉴를 띄우면 카톡 창이 사용자가 보던 창 위로 올라온다(2026-11-18 실측).
+// 줄 선택 → Return이 안 되면 그 이유(RETURN_<단계>)로 멈춘다(2026-11-27 사용자 요청: 우클릭 메뉴를 쓰지 않는다).
 //  side : 「오픈채팅 목록 분리」가 켜져 있을 때 그 방이 있는 쪽(open|chat). 주면 그쪽부터 찾는다(kakao-send.py가 DB linkId로 정해 넘긴다).
 //  near : 그 방이 그쪽 목록에서 몇 번째 줄쉼인지(0부터, 쉼표로 여럿). 주면 그 근처 줄만 읽어 찾고, 못 찾으면 예전처럼 목록을 다 읽는다
 //         (kakao-send.py가 DB 순서로 세어 넘긴다 — 목록을 다 읽으면 655줄에 약 80초, 근처만 읽으면 1초 안팎).
+//  nth  : 같은 이름의 방 줄이 여럿이고 hint로도 못 가릴 때 「k/n」 — 같은 이름 줄이 정확히 n개면 위에서 k번째(0부터)를 고른다
+//         (kakao-send.py가 DB의 마지막 글 시각 순서로 정해 넘긴다).
 // 대상 앱: 환경변수 KAKAO_BUNDLE_ID(기본 com.kakao.KakaoTalkMac), KAKAO_PID(있으면 그 PID 하나만, 번들 ID가 다르면 멈춤).
 // 순서(실측): 메뉴 「창 → 채팅」 AXPress(본창을 채팅 탭으로) → 본창 목록에서 첫 글자칸이 창 제목과 같은 줄을 찾는다
 //   → 카톡 설정 「오픈채팅 목록 분리」(DB NTSetting `openchatlist_issperated`)가 켜져 있으면 채팅 탭에 「채팅」·「오픈채팅」 단추가 있고
@@ -20,19 +25,21 @@
 //     보이는 쪽은 목록 이름 옆 ▼ 그림(설명 「common icon triangledown …」)의 x로 판정한다 — 「오픈채팅」 단추보다 오른쪽이면 오픈채팅.
 //     단추의 AXHelp(「채팅 목록 전환」)는 목록을 바꿔도 그대로 남을 때가 있어 쓰지 않는다(2026-11-18 실측).
 //   → 그 줄을 선택하고 Return을 카톡 PID에만 보낸다(rowReturnOpen) → 그 제목의 창이 생겼는지 확인. 각 단계는 한 번만 누른다.
-//   → 선택·초점 확인이 안 되면 우클릭 메뉴 길: 줄이 보이는 영역 밖이면 세로 스크롤 막대 값을 바꿔 가운데로 옮기고
-//     (화면 밖 줄은 AXShowMenu에 반응이 없다) 그 줄 셀에 AXShowMenu → 「채팅방 열기」 AXPress.
-//     이 길은 본창을 사용자가 보던 창 위로 올린다(출력 how·returnSkipped).
-//   → 어느 길이든 끝날 때 카톡 창이 맨 위에 올라와 있으면 맨 앞 앱의 초점 창을 다시 맨 위로 올려 놓는다(restoreFront, 출력 frontRaised).
+//     선택·초점 확인이 안 되면 키를 보내지 않고 RETURN_<단계>로 멈춘다.
+// 다른 앱의 창을 올리거나 입력 초점을 복구하는 동작은 하지 않는다.
 // 열면 그 방의 안 읽은 글이 읽음 처리된다(상대 화면의 숫자 1이 사라진다). 남의 1:1 방을 시험으로 열지 않는다.
-// 창·메뉴 이름(카카오톡, 창, 채팅, 채팅방 열기)은 한국어 UI에서 확인한 값이다.
+// 창·메뉴 이름(카카오톡, 창, 채팅)은 한국어 UI에서 확인한 값이다.
 // 출력: 한 줄 JSON {ok, step, front0, front1, ...}
 ObjC.import('Foundation');
 ObjC.import('CoreGraphics');
 
+function envGet(k) {
+  const v = $.NSProcessInfo.processInfo.environment.objectForKey(k);
+  return v.isNil() ? '' : ObjC.unwrap(v);
+}
+
 function kakaoProcess(se) {
-  const env = $.NSProcessInfo.processInfo.environment;
-  const get = (k) => { const v = env.objectForKey(k); return v.isNil() ? '' : ObjC.unwrap(v); };
+  const get = envGet;
   const bundle = get('KAKAO_BUNDLE_ID') || 'com.kakao.KakaoTalkMac';
   const pid = Number(get('KAKAO_PID') || 0);
   if (pid) {
@@ -68,7 +75,7 @@ function waitFor(fn, tries, step) {
 // 본창 목록의 줄을 선택하고 Return을 카톡 PID에만 보내 연다(카톡을 앞으로 띄우지 않는다).
 // PID로 보낸 키는 그 앱의 주 창·초점 요소로 간다. 채팅 창 입력칸에 들어가면 치던 글이 보내질 수 있어, 선택된 줄이 그 방 하나이고
 // 본창이 주 창이며 초점이 본창 목록에 있는 것을 확인한 뒤에만 보낸다. 하나라도 아니면 키를 보내지 않고 그 이유를 돌려준다.
-function rowReturnOpen(se, p, main, list, row, title) {
+function rowReturnOpen(se, p, main, list, row, title, winName = '카카오톡') {
   const nfc = (s) => String(s).normalize('NFC');
   // 선택된 줄 전체(줄을 다 훑어 고르라 수백 줄에 0.4초쯤) — 키를 보내기 직전에 한 번만 본다. 표의 AXSelectedRows는 JXA로 안 읽힌다.
   const picked = () => { try { return list.rows.whose({ selected: true })().map((r) => { try { return nfc(r.uiElements[0].staticTexts[0].value()); } catch (e) { return ''; } }); } catch (e) { return []; } };
@@ -81,15 +88,46 @@ function rowReturnOpen(se, p, main, list, row, title) {
   const focused = () => {
     try {
       const role = p.attributes.byName('AXFocusedUIElement').value().role();
-      return isMain() && p.attributes.byName('AXFocusedWindow').value().name() === '카카오톡' && ['AXTable', 'AXOutline', 'AXRow', 'AXCell'].indexOf(role) >= 0;
+      return isMain() && p.attributes.byName('AXFocusedWindow').value().name() === winName && ['AXTable', 'AXOutline', 'AXRow', 'AXCell'].indexOf(role) >= 0;
     } catch (e) { return false; }
   };
   if (!waitFor(focused, 10, 0.1)) return { step: 'FOCUS_NOT_CONFIRMED' };
-  // 본창을 주 창·초점으로 만드는 사이 본창이 보던 창 위로 올라올 때가 있다 — 창이 열릴 때까지 그대로 두지 않고 여기서 한 번 되돌린다
   if (!only()) return { step: 'SELECT_CHANGED' };
+  // 사용자가 방금 키를 눌렀으면 새 창이 보던 창 위에 뜬다(kakao-stage-ui.js 머리말) — KAKAO_QUIET_GATE초가 안 지났으면 누르지 않는다.
+  // 부른 쪽이 이미 기다렸지만 줄을 찾는 1초쯤 사이에 다시 타자를 시작했을 수 있어 Return 직전에 한 번 더 본다(0 = 로그인 세션, 10 = 키 누름).
+  const gate = Number(envGet('KAKAO_QUIET_GATE') || 0);
+  if (gate && $.CGEventSourceSecondsSinceLastEventType(0, 10) < gate) return { step: 'NOT_QUIET' };
   const pid = p.unixId();
   for (const down of [true, false]) $.CGEventPostToPid(pid, $.CGEventCreateKeyboardEvent($(), 36, down)); // 36 = Return
   return { step: 'PRESSED' };
+}
+
+// 새 창이 생긴 것을 접근성 C 호출로 몇 밀리초 간격으로 알아챈다(System Events로 물으면 한 번에 수십 ms다).
+// 새 창이 보던 창 위에 뜨는지는 사용자가 방금 키를 눌렀는지에 달려 있다(kakao-stage-ui.js 머리말) — 이 스크립트는 열기만 하고,
+// 조용할 때를 기다리는 일은 부른 쪽(kakao-send.py)이 한다.
+ObjC.import('ApplicationServices');
+function axGet(el, attr) { const r = Ref(); return $.AXUIElementCopyAttributeValue(el, $(attr), r) === 0 ? r[0] : null; }
+function axArr(el, attr) {
+  const v = axGet(el, attr);
+  if (!v) return [];
+  const a = ObjC.castRefToObject(v);
+  const out = [];
+  for (let i = 0; i < Number(a.count); i++) out.push(a.objectAtIndex(i));
+  return out;
+}
+function axStr(el, attr) { const v = axGet(el, attr); if (!v) return null; try { return ObjC.unwrap(ObjC.castRefToObject(v)); } catch (e) { return null; } }
+function axWindowsNow(p) { return axArr($.AXUIElementCreateApplication(p.unixId()), 'AXWindows'); }
+// before에 없던 창 가운데 제목이 wanted(제목 없는 대화 목록 창은 '')인 창이 생길 때까지 기다린다.
+function awaitNewWindow(p, wanted, before, ms) {
+  const app = $.AXUIElementCreateApplication(p.unixId());
+  const nfc = (s) => String(s).normalize('NFC');
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const fresh = axArr(app, 'AXWindows').filter((e) => !before.some((b) => $.CFEqual(b, e)));
+    if (fresh.some((e) => nfc(axStr(e, 'AXTitle') || '') === nfc(wanted))) return { found: true };
+    delay(0.004);
+  }
+  return { found: false };
 }
 
 function profileRows(p, title) {
@@ -107,7 +145,7 @@ function profileRows(p, title) {
       try {
         const c = r.uiElements[0];
         const t = c.staticTexts.value();
-        if (t.length && String(t[0]).normalize('NFC') === title.normalize('NFC')) hits.push({ c, texts: t.slice(0, 3).map((s) => String(s).slice(0, 30)) });
+        if (t.length && String(t[0]).normalize('NFC') === title.normalize('NFC')) hits.push({ r, w, list: w.scrollAreas[0].tables[0], texts: t.slice(0, 3).map((s) => String(s).slice(0, 30)) });
       } catch (e) {}
     }
   }
@@ -115,7 +153,7 @@ function profileRows(p, title) {
 }
 
 function run(argv) {
-  const [title, mode, hint, via, side, nearArg] = argv;
+  const [title, mode, hint, via, side, nearArg, nthArg] = argv;
   const nearRows = /^\d+(,\d+)*$/.test(nearArg || '') ? nearArg.split(',').map(Number) : [];
   const se = Application('System Events');
   const t0 = Date.now();
@@ -129,7 +167,7 @@ function run(argv) {
     lap('end');
     return JSON.stringify(out);
   };
-  // openlist: via 길 안에서만 쓴다 — 본창 줄의 「채팅방 열기」까지만 누르고 그 제목의 창을 기다리지 않는다.
+  // openlist: via 길 안에서만 쓴다 — 본창 줄의 Return까지만 누르고 그 제목의 창을 기다리지 않는다.
   if (mode !== 'find' && mode !== 'open' && mode !== 'openlist') return done({ step: 'BAD_MODE' });
   if (!title) return done({ step: 'NO_TITLE' });
   let phase = 'start';
@@ -157,26 +195,42 @@ function run(argv) {
       if (ph.length !== 1) return done({ step: ph.length ? 'AMBIGUOUS_PROFILE_ROW' : 'NOT_IN_PROFILE_LIST', count: ph.length });
       out.profileRow = ph[0].texts;
       if (mode === 'find') return done({ ok: true, step: 'FOUND_IN_PROFILE_LIST' });
-      phase = 'via-menu';
-      const r = rowMenuOpen(ph[0].c);
-      if (r.step !== 'PRESSED') return done(r);
-      const opened = waitFor(() => count(title) === 1, 24);
-      return done({ ok: !!opened, step: opened ? 'OPENED' : 'NOT_OPENED_AFTER_PRESS' });
+      phase = 'via-return';
+      const axBeforeChat = axWindowsNow(p);
+      const vr = rowReturnOpen(se, p, ph[0].w, ph[0].list, ph[0].r, title, '');
+      if (vr.step !== 'PRESSED') return done({ step: 'RETURN_' + vr.step });
+      const got = awaitNewWindow(p, title, axBeforeChat, 6000);
+      return done({ ok: got.found, step: got.found ? 'OPENED' : 'NOT_OPENED_AFTER_PRESS' });
     }
 
     phase = 'tab';
     const winMenu = p.menuBars[0].menuBarItems.byName('창').menus[0];
     const chatItem = winMenu.menuItems().find((m) => { try { return m.name() === '채팅'; } catch (e) { return false; } });
     if (!chatItem) return done({ step: 'NO_CHAT_MENU_ITEM' });
-    chatItem.actions.byName('AXPress').perform();
-    const main = waitFor(() => {
+    const chatTab = () => {
       const w = p.windows().find((x) => { try { return x.name() === '카카오톡'; } catch (e) { return false; } });
       if (!w) return null;
       try { if (w.staticTexts.value().indexOf('채팅') >= 0) return w; } catch (e) {}
       // 채팅 탭 머리글이 글자칸이 아니라 단추(설명 「채팅」)로 나오는 화면도 있다(2026-11-11 실측: 글자칸은 안 읽은 수 하나뿐). 「채팅방 추가」 단추는 채팅 탭에만 있다.
       try { const d = w.buttons.description(); return (d.indexOf('채팅') >= 0 && d.indexOf('채팅방 추가') >= 0) ? w : null; } catch (e) { return null; }
-    }, 20);
+    };
+    // 「창 → 채팅」은 본창을 보던 창 위(맨 앞 앱 창 위까지)로 올린다(2026-11-27 09:47 실측: 다른 앱이 앞일 때 본창이 약 2초 맨 위).
+    // 본창이 이미 채팅 탭이면 누르지 않는다. 다른 앱의 창은 건드리지 않는다.
+    let main = chatTab();
+    out.tabPressed = !main;
+    if (!main) {
+      chatItem.actions.byName('AXPress').perform();
+      main = waitFor(chatTab, 20);
+    }
     if (!main) return done({ step: 'NO_CHAT_TAB' });
+    // 본창 검색 칸이 열려 있으면 목록이 검색어로 걸러져 방 줄이 없다(2026-12-07: 다른 도구가 넣은 검색어가 남아 33줄 목록이 1줄이었다).
+    // 칸 값을 비워도 목록은 그대로라 「검색」 단추를 눌러 칸을 닫는다.
+    try {
+      if (main.textFields().some((f) => { try { return String(f.description()).indexOf('검색') >= 0; } catch (e) { return false; } })) {
+        const sb = main.buttons().find((b) => { try { return b.description() === '검색'; } catch (e) { return false; } });
+        if (sb) { sb.actions.byName('AXPress').perform(); out.searchClosed = !!waitFor(() => { try { return main.textFields.length === 0; } catch (e) { return false; } }, 12, 0.1); }
+      }
+    } catch (e) {}
     lap('tab');
 
     phase = 'rows';
@@ -274,71 +328,28 @@ function run(argv) {
       const narrowed = found.filter((i) => hinted(i, texts[i]));
       if (narrowed.length === 1) { out.hint = hint; found.splice(0, found.length, narrowed[0]); }
     }
+    if (found.length > 1 && /^\d+\/\d+$/.test(nthArg || '')) {
+      // 이름이 같은 방이 여럿일 때 부른 쪽이 DB 순서로 정한 「같은 이름 줄 중 k번째(전체 n줄)」 — 줄 수가 n과 같을 때만 믿는다
+      const [k, n] = nthArg.split('/').map(Number);
+      if (found.length === n && k < n) { out.nth = nthArg; found.splice(0, found.length, found[k]); }
+    }
     if (found.length > 1) return done({ step: 'AMBIGUOUS', rows: found });
     out.row = found[0];
     if (mode === 'find') return done({ ok: true, step: 'FOUND' });
 
     const row = list.rows[found[0]];
     const before = names().map(nfc);
-    // 여는 길 1: 줄을 선택하고 Return(목록에서 한 번 클릭 → Return과 같은 길). 화면 밖 줄도 선택되어 스크롤이 필요 없고,
-    // 본창이 다른 앱 창 위로 올라오지 않는다. 길 2(우클릭 메뉴)는 메뉴를 띄우는 순간 본창이 맨 앞 앱 창 위로 올라온다(2026-11-18 실측).
+    // 줄을 선택하고 Return(목록에서 한 번 클릭 → Return과 같은 길). 화면 밖 줄도 선택되어 스크롤이 필요 없고,
+    // 본창이 다른 앱 창 위로 올라오지 않는다.
     phase = 'return';
+    const axBefore = axWindowsNow(p);
     const viaReturn = rowReturnOpen(se, p, main, list, row, title);
-    out.how = viaReturn.step === 'PRESSED' ? 'return' : 'menu';
     lap('pressed');
-    if (viaReturn.step !== 'PRESSED') out.returnSkipped = viaReturn.step;
-    else if (mode === 'openlist') return done({ ok: true, step: 'PRESSED_LIST' });
-    else {
-      if (waitFor(() => count(title) >= 1, 60, 0.1)) { lap('opened'); return done({ ok: true, step: 'OPENED' }); }
-      const extra = names().map(nfc).filter((n) => n && before.indexOf(n) < 0);
-      return done({ step: extra.length ? 'OPENED_OTHER_WINDOW' : 'NOT_OPENED_AFTER_PRESS', other: extra });
-    }
-
-    phase = 'scroll';
-    const sa = main.scrollAreas[0];
-    // AX가 주는 y·높이는 16비트로 접혀 나온다 — 표가 32767px(74px 줄로 약 440줄)를 넘으면 음수·엉뚱한 값이 된다
-    // (2026-11-18 704줄 목록: 표 높이 -13438, 마지막 줄 y -13162). 그래서 두 값의 차이를 65536으로 펴서 쓴다.
-    const M = 65536;
-    const below = (a, b) => (((a - b) % M) + M) % M; // a가 b보다 아래(0 이상)일 때의 진짜 거리
-    const near = (d) => below(d + M / 2, 0) - M / 2; // 화면 근처 거리(±32768 안)
-    const top = sa.position()[1], saH = sa.size()[1];
-    const visible = () => { const d = near(row.position()[1] - top); return d >= 0 && d + row.size()[1] <= saH; };
-    if (!visible()) {
-      const bar = sa.scrollBars().find((b) => { try { return b.orientation() === 'AXVerticalOrientation'; } catch (e) { return false; } });
-      if (!bar) return done({ step: 'ROW_HIDDEN_NO_SCROLLBAR' });
-      const last = list.rows[rowCount - 1];
-      const listY = list.position()[1];
-      const span = below(last.position()[1], listY) + last.size()[1] - saH;
-      const off = below(row.position()[1], listY) - saH / 2 + row.size()[1] / 2;
-      const clamp = (v) => Math.min(1, Math.max(0, v));
-      // 첫 계산이 빗나가면 방금 움직인 거리(표 y 변화 ÷ 막대 값 변화)로 남은 거리를 나눠 최대 8번 다시 옮긴다.
-      let prevV = Number(bar.value()), prevY = listY;
-      bar.value = clamp(off / span);
-      for (let i = 0; i < 8 && !waitFor(visible, 4); i++) {
-        const nowV = Number(bar.value()), nowY = list.position()[1];
-        const moved = nowV > prevV ? below(prevY, nowY) : nowV < prevV ? -below(nowY, prevY) : 0;
-        const perUnit = nowV !== prevV ? moved / (nowV - prevV) : 0;
-        if (!perUnit) break;
-        const miss = near(row.position()[1] + row.size()[1] / 2 - (top + saH / 2));
-        prevV = nowV; prevY = nowY;
-        bar.value = clamp(nowV + miss / perUnit);
-      }
-      if (!waitFor(visible, 4)) return done({ step: 'ROW_HIDDEN_AFTER_SCROLL' });
-      // 스크롤이 멈춘 뒤에 누른다 — 줄 y를 0.3초 간격으로 두 번 읽어 같고 보이는 자리여야 한다.
-      const settled = waitFor(() => { const y0 = row.position()[1]; delay(0.3); return y0 === row.position()[1] && visible(); }, 10);
-      if (!settled) return done({ step: 'ROW_NOT_SETTLED' });
-      out.scrolled = true;
-    }
-
-    phase = 'menu';
-    // 누르기 직전에 그 자리 줄이 여전히 그 방인지 본다(새 글이 오면 목록 순서가 바뀐다).
-    try { if (!sameRowName(row.uiElements[0].staticTexts[0].value(), title)) return done({ step: 'ROW_MOVED' }); } catch (e) { return done({ step: 'ROW_MOVED' }); }
-    const r = rowMenuOpen(row.uiElements[0]);
-    if (r.step !== 'PRESSED') return done(r);
+    if (viaReturn.step !== 'PRESSED') return done({ step: 'RETURN_' + viaReturn.step });
     if (mode === 'openlist') return done({ ok: true, step: 'PRESSED_LIST' });
-    const opened = waitFor(() => count(title) >= 1, 24);
-    if (opened) return done({ ok: true, step: 'OPENED' });
-    // 다른 방 창이 열렸으면 이름을 알린다(2026-11-18 704줄 목록에서 스크롤 뒤 누른 때 다른 방 창이 열린 일이 있다).
+    const got = awaitNewWindow(p, title, axBefore, 6000);
+    if (got.found) { lap('opened'); return done({ ok: true, step: 'OPENED' }); }
+    // 다른 방 창이 열렸으면 이름을 알린다(2026-11-18 704줄 목록에서 다른 방 창이 열린 일이 있다).
     const extra = names().map(nfc).filter((n) => n && before.indexOf(n) < 0);
     return done({ step: extra.length ? 'OPENED_OTHER_WINDOW' : 'NOT_OPENED_AFTER_PRESS', other: extra });
   } catch (e) {

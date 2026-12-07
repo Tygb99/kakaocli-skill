@@ -1,0 +1,445 @@
+#!/usr/bin/env python3
+"""카톡 보내기 엔진의 공용 부분 — 계정 설정(프로필), 대상 앱 찾기·켜기, 한 번에 하나씩(잠금), 같은 글 두 번 막기, 조용할 때 기다리기.
+
+kakao-send.py가 이 모듈을 쓴다. 한 맥에서 카톡 앱을 둘(본 계정·복제한 앱의 다른 계정) 쓰면 프로필로 고른다.
+
+프로필 파일(JSON, 저장소에 올리지 않는다): 환경변수 KAKAO_PROFILES가 가리키는 파일, 없으면 이 스킬 폴더의 profiles.local.json.
+  {"<이름>": {"bundle_id": "com.kakao.KakaoTalkMac",        대상 앱 번들 ID
+              "app": "/Applications/KakaoTalk.app",          앱 경로(꺼져 있으면 뒤에서 켤 때 쓴다, 없으면 켜지 않는다)
+              "env_file": "~/.config/<이름>/secrets.env",    열쇠·DB 경로·user id가 든 env 파일(권한 600)
+              "key_env": "KAKAO_DB_KEY", "db_env": "KAKAO_DB_PATH", "user_env": "KAKAO_USER_ID",   env 파일 속 이름
+              "state_dir": "~/.cache/kakaocli-skill",        잠금·중복 기록을 둘 곳
+              "lock_file": "...", "dedupe_file": "...", "dedupe_prefix": "kakao-<이름>",   따로 정하고 싶을 때만
+              "keep_open": false,                            true면 이번에 연 채팅 창을 닫지 않고 열어 둔다(다음부터 창을 새로 열 일이 없다)
+              "agent_only": false}}                          true = 사람이 직접 쓰지 않는 계정. 헷갈리는 창(이름이 같은 방의 창)을 엔진이 닫아도 된다
+프로필을 안 쓰면(이름 없음) 예전처럼 환경변수 KAKAO_BUNDLE_ID·KAKAO_PID·KAKAO_DB_KEY·KAKAO_DB_PATH·KAKAO_USER_ID·KAKAO_ENV_FILE을 쓴다.
+열쇠는 어디에도 출력하지 않는다.
+"""
+from __future__ import annotations
+
+import contextlib
+import ctypes
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import unicodedata
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Iterator
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import kakao_db  # noqa: E402
+
+DEFAULT_BUNDLE = 'com.kakao.KakaoTalkMac'
+DEFAULT_STATE = '~/.cache/kakaocli-skill'
+SEND_LOCK_WAIT_SEC = 30.0
+SEND_DUPLICATE_EXIT = 3
+
+
+def _expand(p: str) -> str:
+    return os.path.expanduser(p) if p else ''
+
+
+@dataclass
+class Profile:
+    name: str
+    bundle_id: str
+    app: str
+    env_file: str
+    key_env: str
+    db_env: str
+    user_env: str
+    lock_file: str
+    dedupe_file: str
+    dedupe_prefix: str
+    keep_open: bool
+    agent_only: bool
+
+    def env(self, name: str) -> str:
+        """env 파일(있으면)에서 먼저, 없으면 환경변수·KAKAO_ENV_FILE에서 값을 읽는다."""
+        if self.env_file:
+            try:
+                with open(self.env_file, encoding='utf-8') as fh:
+                    for line in fh:
+                        line = line.strip()
+                        if line.startswith('export '):
+                            line = line[len('export '):]
+                        if line.startswith(name + '='):
+                            return line.split('=', 1)[1].strip().strip('"').strip("'")
+            except OSError:
+                pass
+        return kakao_db.env_val(name)
+
+    def user_id(self) -> int:
+        return int(self.env(self.user_env) or 0)
+
+    def key(self, user_id: int = 0) -> str:
+        k = self.env(self.key_env)
+        return k or kakao_db.derive_key(user_id or self.user_id())
+
+    def db(self) -> str:
+        p = _expand(self.env(self.db_env))
+        return p if p and os.path.exists(p) else kakao_db.find_db_path()
+
+    def q(self, key: str, sql: str) -> list[list[Any]]:
+        return kakao_db.query_db(self.db(), key, sql)
+
+
+def profiles_path() -> str:
+    return _expand(os.environ.get('KAKAO_PROFILES', '')) or os.path.join(os.path.dirname(HERE), 'profiles.local.json')
+
+
+def load_profile(name: str = '') -> Profile:
+    name = name or os.environ.get('KAKAO_PROFILE', '')
+    raw: dict[str, Any] = {}
+    if name:
+        try:
+            with open(profiles_path(), encoding='utf-8') as fh:
+                raw = json.load(fh)[name]
+        except (OSError, ValueError, KeyError) as e:
+            raise RuntimeError(f'PROFILE_NOT_FOUND {name} ({type(e).__name__}) — {profiles_path()}') from e
+    label = name or 'default'
+    state = _expand(raw.get('state_dir') or DEFAULT_STATE)
+    bundle = raw.get('bundle_id') or os.environ.get('KAKAO_BUNDLE_ID') or DEFAULT_BUNDLE
+    return Profile(
+        name=label, bundle_id=bundle, app=_expand(raw.get('app', '')),
+        env_file=_expand(raw.get('env_file', '')),
+        key_env=raw.get('key_env', 'KAKAO_DB_KEY'), db_env=raw.get('db_env', 'KAKAO_DB_PATH'),
+        user_env=raw.get('user_env', 'KAKAO_USER_ID'),
+        lock_file=_expand(raw.get('lock_file', '')) or os.path.join(state, f'send-{bundle}.lock'),
+        dedupe_file=_expand(raw.get('dedupe_file', '')) or os.path.join(state, 'send-dedupe.json'),
+        dedupe_prefix=raw.get('dedupe_prefix') or f'kakao-{label}',
+        keep_open=bool(raw.get('keep_open', False)), agent_only=bool(raw.get('agent_only', False)))
+
+
+def _lsappinfo(*args: str) -> str:
+    try:
+        return subprocess.run(['lsappinfo', *args], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+
+
+_ASN = re.compile(r'ASN:0x[0-9a-f]+-0x[0-9a-f]+')
+_PID = re.compile(r'\bpid\s*=\s*(\d+)')
+
+
+def _asn_pid(text: str) -> int:
+    """lsappinfo가 낸 앱 표시(예: ASN:0x0-0x14d04cf-"이름":)에서 PID를 읽는다. 못 읽으면 -1."""
+    asn = _ASN.search(text)
+    if not asn:
+        return -1
+    pid = _PID.search(_lsappinfo('info', '-only', 'pid', asn.group(0) + ':'))
+    return int(pid.group(1)) if pid else -1
+
+
+def app_pids(bundle_id: str) -> list[int]:
+    """그 번들 ID로 떠 있는 앱의 PID들(명령줄은 읽지 않는다)."""
+    found = (_asn_pid(line) for line in _lsappinfo('find', f'bundleid={bundle_id}').splitlines())
+    return [pid for pid in found if pid > 0]
+
+
+def front_pid() -> int:
+    return _asn_pid(_lsappinfo('front'))
+
+
+def osa(script: str, *args: str, timeout: int = 90) -> dict[str, Any]:
+    try:
+        r = subprocess.run(['osascript', '-l', 'JavaScript', os.path.join(HERE, script), *args],
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {'ok': False, 'step': 'UI_TIMEOUT'}
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        return {'ok': False, 'step': 'UI_ERROR', 'stderr': r.stderr[:200]}
+
+
+def target_pid(prof: Profile, pid: int = 0) -> int:
+    """대상 앱 PID를 하나로 정하고 UI 스크립트가 볼 환경변수(KAKAO_BUNDLE_ID·KAKAO_PID)를 맞춘다. 없으면 0."""
+    os.environ['KAKAO_BUNDLE_ID'] = prof.bundle_id
+    pids = [pid] if pid else app_pids(prof.bundle_id)
+    if len(pids) > 1:
+        raise RuntimeError(f'APP_COUNT {len(pids)}')
+    if not pids:
+        os.environ.pop('KAKAO_PID', None)
+        return 0
+    os.environ['KAKAO_PID'] = str(pids[0])
+    return pids[0]
+
+
+def launch(prof: Profile, wait: float = 90.0) -> tuple[int, str]:
+    """꺼져 있는 대상 앱을 뒤에서 숨긴 채 켠다(open -g -j: 앞으로 오지 않고 창도 안 보인다). (PID, 단계)를 돌려준다.
+    로그인 화면이면 LOGIN — 비밀번호는 넣지 않는다(사람이 로그인한다)."""
+    if not prof.app or not os.path.isdir(prof.app):
+        return 0, 'APP_NOT_RUNNING'
+    subprocess.run(['open', '-g', '-j', '-a', prof.app], capture_output=True, text=True, timeout=30)
+    deadline = time.time() + wait
+    pid, step = 0, 'LAUNCH_TIMEOUT'
+    while time.time() < deadline:
+        if not pid:
+            pids = app_pids(prof.bundle_id)
+            pid = pids[0] if len(pids) == 1 else 0
+            if pid:
+                os.environ['KAKAO_BUNDLE_ID'], os.environ['KAKAO_PID'] = prof.bundle_id, str(pid)
+        if pid:
+            res = osa('kakao-stage-ui.js', 'ready', timeout=20)
+            step = str(res.get('step'))
+            if step in ('READY', 'LOGIN'):
+                return pid, step
+        time.sleep(0.5)
+    return pid, step
+
+
+_cg = None
+
+
+def quiet_seconds() -> float:
+    """사용자가 마지막으로 키를 누른 뒤 지난 초(키 내용은 읽지 않는다). 못 재면 0.0 — 조용하지 않은 것으로 본다."""
+    global _cg
+    try:
+        if _cg is None:
+            _cg = ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+            _cg.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
+            _cg.CGEventSourceSecondsSinceLastEventType.argtypes = [ctypes.c_int32, ctypes.c_uint32]
+        return float(_cg.CGEventSourceSecondsSinceLastEventType(0, 10))  # 0 = 로그인 세션 전체, 10 = 키 누름
+    except (OSError, AttributeError):
+        return 0.0
+
+
+def wait_quiet(gate: float, wait: float) -> tuple[bool, float]:
+    """마지막 키 입력 뒤 gate초가 지날 때까지 기다린다(최대 wait초). (조용해졌는가, 기다린 초)를 돌려준다.
+    뒤에 있는 앱이 새 창을 열 때, 사용자가 방금 키를 눌렀으면 그 창이 보던 창 위에 뜬다(kakao-stage-ui.js 머리말의 실측)."""
+    t0 = time.time()
+    while quiet_seconds() < gate:
+        if time.time() - t0 >= wait:
+            return False, time.time() - t0
+        time.sleep(0.25)
+    return True, time.time() - t0
+
+
+def wait_not_front(pid: int, wait: float) -> bool:
+    """대상 카톡이 맨 앞 앱이면(사용자가 그 카톡을 쓰는 중) 창을 열거나 글을 넣지 않는다 — 치던 글이 다른 방으로 갈 수 있다.
+    wait초까지 0.5초마다 다시 본다. 끝까지 앞이면 False."""
+    deadline = time.time() + wait
+    while front_pid() == pid:
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.5)
+    return True
+
+
+@contextlib.contextmanager
+def send_lock(prof: Profile) -> Iterator[bool]:
+    """같은 앱에 보내는 UI 동작을 한 줄로 세운다. 내주는 값: 앞 전송을 기다렸으면 True. 30초 넘게 못 잡으면 TimeoutError."""
+    os.makedirs(os.path.dirname(prof.lock_file), exist_ok=True)
+    with open(prof.lock_file, 'a') as lk:
+        deadline = time.monotonic() + SEND_LOCK_WAIT_SEC
+        waited = False
+        while True:
+            try:
+                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                waited = True
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f'다른 전송이 {SEND_LOCK_WAIT_SEC:.0f}초 넘게 진행 중') from None
+                time.sleep(0.2)
+        try:
+            yield waited
+        finally:
+            fcntl.flock(lk, fcntl.LOCK_UN)
+
+
+# 같은 글 두 번 막기: 방마다 이 도구로 마지막에 보낸 글의 지문만 기억한다(지문·logId·시각·글자 수·앞 12자 — 글 전체는 안 쌓는다). 시간 제한은 없다.
+
+def _dd_io(path: str, fn: Callable[[dict[str, Any]], tuple[Any, bool]]) -> Any:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.lock', 'a') as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            try:
+                with open(path, encoding='utf-8') as f:
+                    st = json.load(f)
+            except (OSError, ValueError):
+                st = {}
+            st.setdefault('places', {})
+            res, changed = fn(st)
+            if changed:
+                tmp = f'{path}.{os.getpid()}.tmp'
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump(st, f, ensure_ascii=False, indent=1)
+                os.replace(tmp, path)
+            return res
+        finally:
+            fcntl.flock(lk, fcntl.LOCK_UN)
+
+
+def dedupe_key(text: str) -> str:
+    return hashlib.sha256(json.dumps([text], ensure_ascii=False).encode()).hexdigest()[:32]
+
+
+def dedupe_place(prof: Profile, chat_id: object) -> str:
+    return f'{prof.dedupe_prefix}:{int(str(chat_id))}'
+
+
+def dedupe_dup_line(prof: Profile, chat_id: object, text: str) -> str | None:
+    place = dedupe_place(prof, chat_id)
+    last = _dd_io(prof.dedupe_file, lambda st: (st['places'].get(place), False))
+    if last and last.get('sha') == dedupe_key(text):
+        return (f"SEND_DUPLICATE {place} {last.get('id')}: 이 방 마지막 글({last.get('id')}, {last.get('at')})과 글자까지 같아 "
+                f"보내지 않음 — 일부러 또 보내려면 --again")
+    return None
+
+
+def dedupe_record(prof: Profile, chat_id: object, msg_id: object, text: str) -> None:
+    place = dedupe_place(prof, chat_id)
+    rec = {'sha': dedupe_key(text), 'id': str(msg_id),
+           'at': datetime.now(timezone(timedelta(hours=9))).isoformat(timespec='seconds'),
+           'len': len(text), 'first': text[:12]}
+
+    def put(st: dict[str, Any]) -> tuple[None, bool]:
+        st['places'][place] = rec
+        return None, True
+    _dd_io(prof.dedupe_file, put)
+
+
+def sent_line(msg_id: object, content: str) -> str:
+    return (f'SENT {msg_id} len={len(content)} sha={hashlib.sha256(content.encode()).hexdigest()[:8]} '
+            f'first={json.dumps(content[:40], ensure_ascii=False)}')
+
+
+def nfc(s: object) -> str:
+    return unicodedata.normalize('NFC', str(s))
+
+
+def room_info(prof: Profile, key: str, me: int, chat_id: int) -> dict[str, Any]:
+    """chat_id 방의 종류와 창 제목을 DB에서 읽는다.
+    kind: self(나와의 채팅) | open(오픈채팅) | direct(1:1) | group.
+    title: 채팅 창 제목 — 오픈채팅은 방 이름, 1:1은 상대 이름, 나와의 채팅은 내 이름. 못 정하면 ''(--window로 준다).
+    via: 내 오픈프로필로 온 1:1이면 본창 목록 줄 이름(내 오픈프로필 이름). 그 줄을 열면 대화 목록 창이 뜨고, 거기서 상대 줄을 한 번 더 연다.
+    hint: 본창 목록에 같은 이름 줄이 여럿일 때 고르는 말(나와의 채팅은 배지 「badge me」, via는 마지막 글 앞부분,
+          이름이 같은 오픈채팅방은 줄의 미리보기 글(마지막 글 첫 줄 앞 24자), 그것으로 못 가리면 줄의 시각 글자).
+    twin: 창 제목이 같은 방이 또 있다. 열려 있는 그 제목 창이 이 방의 창인지 last_text가 창 안에 있는지로 대조한다.
+    last_text: 이 방의 최근 글자 글 가운데 제목이 같은 다른 방에는 없는 글(다른 방이 없으면 마지막 글자 글).
+    twin_same_last: 그런 글이 최근 20개 안에 없다(창을 가릴 수 없다).
+    nth: 그때 같은 이름 줄 가운데 위에서 몇 번째인지 「k/n」(0부터). 차례를 못 정하면 ''(twins = 같은 이름 줄 수 — 부른 쪽이 하나씩 열어 마지막 글로 확인한다)."""
+    rows = prof.q(key, "SELECT type, coalesce(linkId,0), coalesce(chatName,''), coalesce(directChatMemberUserId,0) "
+                       f"FROM NTChatRoom WHERE chatId={int(chat_id)}")
+    if not rows:
+        raise RuntimeError(f'NO_ROOM {chat_id}')
+    typ, link, chat_name, member = int(rows[0][0]), int(rows[0][1]), str(rows[0][2]), int(rows[0][3])
+
+    def name_of(uid: int, link_id: int = 0) -> str:
+        r = prof.q(key, "SELECT COALESCE(NULLIF(nickName,''), NULLIF(friendNickName,''), NULLIF(displayName,''), '') FROM NTUser "
+                        f"WHERE userId={uid} ORDER BY (linkId={link_id}) DESC LIMIT 1")
+        return str(r[0][0]) if r else ''
+
+    info: dict[str, Any] = {'chat_id': int(chat_id), 'type': typ, 'link_id': link, 'kind': 'group', 'title': chat_name,
+                            'via': '', 'hint': '', 'twin': False, 'nth': '', 'twins': 0, 'last_text': '', 'twin_same_last': False}
+    if typ == 5:
+        info.update(kind='self', title=name_of(me), hint='badge me')
+    elif link:
+        info['kind'] = 'open'
+        lk = prof.q(key, f"SELECT coalesce(linkName,''), coalesce(userId,0) FROM NTOpenLink WHERE linkId={link}")
+        link_name, owner = (str(lk[0][0]), int(lk[0][1])) if lk else ('', 0)
+        info['title'] = link_name or chat_name
+        if typ == 3 and owner == me:
+            # 내 오픈프로필로 온 1:1: 본창 줄 이름은 내 프로필 이름(link_name), 대화 창 제목은 상대 이름
+            other = member
+            if not other:
+                who = prof.q(key, f"SELECT DISTINCT authorId FROM NTChatMessage WHERE chatId={int(chat_id)} AND authorId<>{me} "
+                                  f"AND logId<9223372036854775807")
+                other = int(who[0][0]) if len(who) == 1 else 0
+            their = name_of(other, link) if other else ''
+            last = prof.q(key, f"SELECT coalesce(message,'') FROM NTChatMessage WHERE chatId={int(chat_id)} AND type=1 "
+                               f"AND logId<9223372036854775807 ORDER BY logId DESC LIMIT 1")
+            info.update(title=their, via=link_name,
+                        hint=(str(last[0][0]).strip().splitlines() or [''])[0][:12] if last else '')
+        elif typ == 3 and member:
+            info['title'] = name_of(member, link) or info['title']
+    elif member:
+        info.update(kind='direct', title=name_of(member))
+    twin_ids: set[int] = set()
+    if info['title']:
+        # 창 제목이 같은 방이 또 있는가(이름이 같은 오픈채팅방, 같은 사람과의 보통 1:1과 오픈프로필 1:1 등) — 있으면 창 제목만으로는 못 가린다
+        t = _sql_str(info['title'])
+        same = prof.q(key, "SELECT DISTINCT c.chatId FROM NTChatRoom c "
+                           "LEFT JOIN NTOpenLink o ON o.linkId = c.linkId AND c.linkId > 0 "
+                           "LEFT JOIN NTUser u ON u.userId = c.directChatMemberUserId AND c.directChatMemberUserId > 0 "
+                           f"WHERE c.chatId <> {int(chat_id)} AND (o.linkName = {t} OR c.chatName = {t} OR u.nickName = {t} "
+                           f"OR u.friendNickName = {t} OR u.displayName = {t})")
+        # 오픈프로필로 온 1:1은 상대가 방 정보에 없을 때가 있다(directChatMemberUserId 0) — 그 방 글쓴이의 그 링크 이름으로도 본다
+        same3 = prof.q(key, "SELECT c.chatId FROM NTChatRoom c WHERE c.type = 3 "
+                            f"AND c.chatId <> {int(chat_id)} AND EXISTS (SELECT 1 FROM NTChatMessage m JOIN NTUser u ON u.userId = m.authorId "
+                            f"AND u.linkId = c.linkId WHERE m.chatId = c.chatId AND m.authorId <> {me} AND u.nickName = {t})")
+        twin_ids = {int(r[0]) for r in same} | {int(r[0]) for r in same3}
+        info['twin'] = bool(twin_ids)
+    if info['twin'] and info['kind'] == 'open' and not info['via']:
+        # 이름이 같은 오픈채팅방끼리는 본창 목록 줄 이름도 같다 — 줄의 시각 글자(마지막 글 시각)로, 그것도 같으면 차례로 고른다
+        twins = prof.q(key, "SELECT CAST(c.chatId AS TEXT), coalesce(c.lastUpdatedAt,0), coalesce(c.pin,-1), coalesce(c.countOfNewMessage,0) > 0 "
+                            "FROM NTChatRoom c JOIN NTOpenLink o ON o.linkId = c.linkId "
+                            f"WHERE o.linkName = {_sql_str(info['title'])} AND coalesce(c.vtype,0) = 0")
+        info['twins'] = len(twins)
+        if len(twins) > 1:
+            mine = next((int(t[1]) for t in twins if int(t[0]) == int(chat_id)), 0)
+            others = {list_time_text(int(t[1])) for t in twins if int(t[0]) != int(chat_id)}
+            text = list_time_text(mine)
+            info['hint'] = text if text and text not in others else ''
+            # 더 확실한 것은 줄의 미리보기 글이다(그 방 마지막 글 첫 줄) — 마지막 글이 글자 글이고 다른 같은 이름 방의 마지막 글에 그 말이 없을 때 쓴다
+            def last_line(cid: int) -> str:
+                r = prof.q(key, f"SELECT type, coalesce(message,'') FROM NTChatMessage WHERE chatId={cid} AND logId<9223372036854775807 "
+                                "ORDER BY logId DESC LIMIT 1")
+                if not r or int(r[0][0]) not in (1, 26):
+                    return ''
+                return next((ln.strip() for ln in str(r[0][1]).splitlines() if ln.strip()), '')
+            head = last_line(int(chat_id))[:24]
+            if head and all(head not in last_line(int(t[0])) for t in twins if int(t[0]) != int(chat_id)):
+                info['hint'] = head
+            # 목록 순서는 고정 방 → 마지막 글 시각이고, 「안 읽은 방 먼저」 정렬일 수도 있어(설정 값이 DB에 없다) 두 경우의 차례가 같을 때만 쓴다
+            places = set()
+            for unread_first in (True, False):
+                order = sorted(twins, key=lambda t: (int(t[2]) < 0, -int(t[2]), unread_first and not int(t[3]), -int(t[1])))
+                places.add(next(i for i, t in enumerate(order) if int(t[0]) == int(chat_id)))
+            info['nth'] = f'{places.pop()}/{len(twins)}' if len(places) == 1 else ''
+    if info['title']:
+        # 열려 있는 그 제목 창이 이 방의 창인지는 창 안 글로 대조한다(kakao-stage-ui.js prep): 최근 글자 글 가운데
+        # 제목이 같은 다른 방에는 없는 글을 고른다(다른 방이 없으면 마지막 글). 그런 글이 없으면 창을 가릴 수 없다 — 부른 쪽이 보내지 않고 멈춘다
+        recent = prof.q(key, f"SELECT coalesce(message,'') FROM NTChatMessage WHERE chatId={int(chat_id)} AND type IN (1, 26) "
+                             f"AND coalesce(message,'') <> '' AND length(message) <= 500 AND logId<9223372036854775807 ORDER BY logId DESC LIMIT 20")
+        for row in recent:
+            text = str(row[0])
+            if not any(prof.q(key, f"SELECT 1 FROM NTChatMessage WHERE chatId={cid} AND message={_sql_str(text)} LIMIT 1") for cid in twin_ids):
+                info['last_text'] = text
+                break
+        info['twin_same_last'] = bool(twin_ids) and not info['last_text']
+    return info
+
+
+def _sql_str(s: str) -> str:
+    return "'" + s.replace("'", "''") + "'"
+
+
+def list_time_text(ts: int) -> str:
+    """본창 목록 줄에 보이는 시각 글자. 오늘 글만 안다(「오전 8:08」·「오후 8:11」) — 지난 날짜 꼴은 확인하지 않아 ''."""
+    lt = time.localtime(ts)
+    now = time.localtime()
+    if not ts or (lt.tm_year, lt.tm_yday) != (now.tm_year, now.tm_yday):
+        return ''
+    return f"{'오전' if lt.tm_hour < 12 else '오후'} {lt.tm_hour % 12 or 12}:{lt.tm_min:02d}"
+
+
+def find_rooms(prof: Profile, key: str, me: int, word: str, limit: int = 20) -> list[dict[str, Any]]:
+    """방 이름(오픈채팅 이름·방 이름·1:1 상대 이름)에 word가 든 방을 최근 순으로 찾는다."""
+    w = "'%" + word.replace("'", "''") + "%'"
+    rows = prof.q(key, "SELECT CAST(c.chatId AS TEXT) FROM NTChatRoom c LEFT JOIN NTOpenLink o ON o.linkId = c.linkId AND c.linkId > 0 "
+                       "LEFT JOIN NTUser u ON u.userId = c.directChatMemberUserId AND c.directChatMemberUserId > 0 "
+                       f"WHERE coalesce(o.linkName,'') LIKE {w} OR coalesce(c.chatName,'') LIKE {w} "
+                       f"OR coalesce(u.nickName,'') LIKE {w} OR coalesce(u.friendNickName,'') LIKE {w} OR coalesce(u.displayName,'') LIKE {w} "
+                       f"GROUP BY c.chatId ORDER BY max(coalesce(c.lastUpdatedAt,0)) DESC LIMIT {int(limit)}")
+    return [room_info(prof, key, me, int(r[0])) for r in rows]

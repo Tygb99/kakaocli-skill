@@ -11,7 +11,8 @@
 // PID로 보낸 키는 그 앱의 주 창(AXMain)으로 간다. 입력칸 초점만 주면 「@」가 다른 방 입력칸에 들어간다(2026-10-31 실측) —
 // 그래서 키를 보내기 전에 대상 창을 AXMain으로 만들고(카톡을 앞으로 띄우지 않는다), 주 창이 아니면 WINDOW_NOT_MAIN으로 멈춘다.
 // 칩 뒤에는 카톡이 빈칸 하나를 붙인다. 이름을 다 넣으면 글을 AXSelectedText로 이어 붙인다(값을 통째로 바꾸면 칩이 지워진다).
-// 실패하면 입력칸을 비우고(처음에 비어 있던 칸이라 남은 것은 이 스크립트가 넣은 것) 멈춘다. 쓰던 앱은 그대로 앞에 둔다.
+// 실패하면 입력칸을 비우고(처음에 비어 있던 칸이라 남은 것은 이 스크립트가 넣은 것) 멈춘다.
+// 다른 앱을 활성화하지 않는다(예전 판은 끝날 때 쓰던 앱의 frontmost를 다시 켰다 — 카톡이 앞으로 오지 않으므로 필요 없고, 창 순서를 바꾼다).
 // 출력: 한 줄 JSON {ok, step, value?, returned, ...}. returned는 실제로 보낸 Return 수 — 0이 아닌데 실패했으면
 // 글이 새어 나갔을 수 있으니 DB에서 내 새 글을 확인한다(kakao-send.py가 LEAKED로 알린다). 전송 성공 판정은 DB attachment.mentions.
 ObjC.import('Foundation');
@@ -81,9 +82,7 @@ function run(argv) {
     }
   };
 
-  const prev = (() => { try { return se.processes.whose({ frontmost: true })()[0]; } catch (e) { return null; } })();
-  const restore = () => { try { if (prev && prev.unixId() !== p.unixId()) prev.frontmost = true; } catch (e) {} };
-  const fail = (o) => { try { box.value = ''; } catch (e) {} out.cleared = (() => { try { return val() === ''; } catch (e) { return null; } })(); restore(); return done(o); };
+  const fail = (o) => { try { box.value = ''; } catch (e) {} out.cleared = (() => { try { return val() === ''; } catch (e) { return null; } })(); return done(o); };
 
   const isMain = () => { try { return w.attributes.byName('AXMain').value() === true; } catch (e) { return false; } };
   const makeMain = () => {
@@ -152,13 +151,12 @@ function run(argv) {
     out.value = v;
     out.chips = chips();
     if (out.chips !== names.length || !v.endsWith(msg.replace(/\r\n?/g, '\n'))) return fail({ step: 'VALUE_MISMATCH' });
-    if (mode === 'set') { restore(); return done({ ok: true, step: 'SET_ONLY' }); }
+    if (mode === 'set') return done({ ok: true, step: 'SET_ONLY' });
     const btns = w.buttons.whose({ name: '전송' })();
     if (!btns.length) return fail({ step: 'NO_SEND_BUTTON' });
     try { btns[0].actions.byName('AXPress').perform(); } catch (e) { /* 카톡은 AXPress에 오류를 내도 실제로 보낸다 — DB로 확인 */ }
     delay(1);
     try { out.boxAfter = val().length; } catch (e) {}
-    restore();
     return done({ ok: true, step: 'PRESSED' });
   } catch (e) {
     return fail({ step: 'AX_ERROR', err: String(e).slice(0, 200) });

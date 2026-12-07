@@ -177,7 +177,7 @@ function run(argv) {
   let phase = 'panel';
   try {
     btn.actions.byName('AXPress').perform();
-    const panel = waitFor(() => (w.sheets.length ? w.sheets[0] : null), 40, 0.1);
+    const panel = waitFor(() => (w.sheets.length ? w.sheets[0] : null), 80, 0.05);
     if (!panel) return done({ step: 'NO_OPEN_PANEL' });
     const sg = panel.uiElements[0];
     const cancelPanel = () => { try { sg.buttons.byName('취소').actions.byName('AXPress').perform(); } catch (e) {} };
