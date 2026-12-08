@@ -21,34 +21,15 @@
 // Return 키는 쓰지 않는다. 출력: 한 줄 JSON {ok, step, ...}. 실제 전송·답장 연결 판정은 DB(type 26 + attachment.src_logId, 또는 scope 3 + threadId).
 ObjC.import('Foundation');
 ObjC.import('CoreGraphics');
-
-// 사용자가 이 카톡을 쓰는 중에 빌려 쓰는 동안(부른 쪽이 KAKAO_FRONT_T0에 시작 시각을 준다) 사용자가 키나 마우스를 눌렀는가.
-// 말풍선 메뉴와 답장 칸은 키를 받는다 — 눌렀으면 메뉴 항목·「전송」을 누르지 않고 닫는다.
-function userActed() {
-  const v = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_FRONT_T0');
-  const t0 = v.isNil() ? 0 : Number(ObjC.unwrap(v));
-  if (!t0) return false;
-  const since = Date.now() / 1000 - t0;
-  return $.CGEventSourceSecondsSinceLastEventType(0, 10) < since || $.CGEventSourceSecondsSinceLastEventType(0, 1) < since;
-}
-
-function kakaoProcess(se) {
-  const env = $.NSProcessInfo.processInfo.environment;
-  const get = (k) => { const v = env.objectForKey(k); return v.isNil() ? '' : ObjC.unwrap(v); };
-  const bundle = get('KAKAO_BUNDLE_ID') || 'com.kakao.KakaoTalkMac';
-  const pid = Number(get('KAKAO_PID') || 0);
-  if (pid) {
-    const ps = se.processes.whose({ unixId: pid })();
-    if (!ps.length) return { err: 'NO_APP', pid };
-    const b = ps[0].bundleIdentifier();
-    if (b !== bundle) return { err: 'WRONG_APP', pid, bundle: b, want: bundle };
-    return { p: ps[0] };
-  }
-  const ps = se.processes.whose({ bundleIdentifier: bundle })();
-  if (!ps.length) return { err: 'NO_APP', bundle };
-  if (ps.length > 1) return { err: 'APP_COUNT', bundle, n: ps.length };
-  return { p: ps[0] };
-}
+// 접근성 도우미(kakao-ax.js)를 이 파일 옆에서 읽어 들인다. 다른 곳에 두었으면 환경변수 KAKAO_AX_LIB.
+(function () {
+  const env = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_AX_LIB');
+  const self = ObjC.deepUnwrap($.NSProcessInfo.processInfo.arguments).find((a) => /kakao-[a-z]+-ui\.js$/.test(a)) || '';
+  const path = env.isNil() ? self.replace(/[^/]*$/, 'kakao-ax.js') : ObjC.unwrap(env);
+  const src = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
+  if (src.isNil()) throw new Error('kakao-ax.js를 못 읽음: ' + path);
+  (0, eval)(ObjC.unwrap(src));
+})();
 
 function run(argv) {
   const [title, mode, targetFile, msgFile] = argv;
@@ -69,67 +50,66 @@ function run(argv) {
   const norm = (s) => String(s === null || s === undefined ? '' : s).replace(/\r\n?/g, '\n');
   const flat = (s) => norm(s).replace(/\s+/g, ' ').trim();
   // 시험용: 환경변수 KAKAO_FAULT=partial 이면 글을 넣은 뒤 일부러 앞 14자만 남겨 「넣는 도중 실패」를 만든다(뒷정리 시험용)
-  const fault = () => { try { const v = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_FAULT'); return v.isNil() ? '' : ObjC.unwrap(v); } catch (e) { return ''; } };
+  const fault = envGet('KAKAO_FAULT');
 
-  const se = Application('System Events');
   let p;
   try {
-    const k = kakaoProcess(se);
+    const k = kakaoProcess();
     if (k.err) return done(Object.assign({ step: k.err }, k));
     p = k.p;
   } catch (e) { return done({ step: 'AX_ERROR', err: String(e).slice(0, 200) }); }
-  const w = (() => { try { return p.windows().find((x) => { try { return x.name() === title; } catch (e) { return false; } }); } catch (e) { return null; } })();
+  const w = appWindows(p).find((x) => winTitle(x) === title) || null;
   if (!w) return done({ step: 'WINDOW_NOT_OPEN', title });
 
-  const header = () => { try { return w.staticTexts.value().find((v) => /에게 (답장|댓글)$/.test(String(v))) || null; } catch (e) { return null; } };
-  const box = () => {
-    try {
-      for (const sa of w.scrollAreas()) for (const t of sa.textAreas()) { try { const d = String(t.description()); if (/메시지 입력/.test(d)) return { el: t, desc: d }; } catch (e) {} }
-    } catch (e) {}
-    return null;
-  };
-  const closeBtn = () => { try { return w.buttons().find((b) => { try { return b.description() === '닫기'; } catch (e) { return false; } }) || null; } catch (e) { return null; } };
+  const header = () => axKids(w, 'AXStaticText').map((x) => axStr(x, 'AXValue')).find((v) => /에게 (답장|댓글)$/.test(String(v))) || null;
+  const box = () => chatBox(w);
+  const closeBtn = () => buttonDescribed(w, '닫기');
   // 값 지우기가 한 번에 안 먹을 때가 있다(다음 보내기가 BOX_NOT_EMPTY로 막힘) — 지운 뒤 다시 읽어 0자가 될 때까지 최대 4번
   const wipe = (b) => {
     if (!b) return null;
     for (let i = 0; i < 4; i++) {
-      let cur = '';
-      try { cur = norm(b.el.value()); } catch (e) { return null; }
+      const cur = boxText(b.el);
+      if (cur === null) return null;
       if (!cur.length) return 0;
-      try { b.el.value = ''; } catch (e) {}
+      axSet(b.el, 'AXValue', '');
       delay(0.4);
     }
-    try { return norm(b.el.value()).length; } catch (e) { return null; }
+    const left = boxText(b.el);
+    return left === null ? null : left.length;
   };
+  const emptyNow = (b) => { const v = b ? boxText(b.el) : null; return v === null ? null : v === ''; };
   const closeReply = () => {
     const r = { hadPanel: !!header() };
     const b = box();
     if (!r.hadPanel) {
-      try { r.boxEmpty = b ? norm(b.el.value()) === '' : null; } catch (e) { r.boxEmpty = null; }
+      r.boxEmpty = emptyNow(b);
       return r;
     }
     r.wipeLeft = wipe(b);
     const c = closeBtn();
     if (!c) { r.closed = false; r.err = 'NO_CLOSE_BUTTON'; return r; }
-    try { c.actions.byName('AXPress').perform(); } catch (e) {}
+    axPress(c);
     for (let i = 0; i < 12 && header(); i++) delay(0.25);
     r.closed = !header();
     const b2 = box();
     r.boxDesc = b2 ? b2.desc : null;
     if (b2) wipe(b2);
-    try { r.boxEmpty = b2 ? norm(b2.el.value()) === '' : null; } catch (e) { r.boxEmpty = null; }
-    try { r.boxLen = b2 ? norm(b2.el.value()).length : null; } catch (e) { r.boxLen = null; }
+    r.boxEmpty = emptyNow(b2);
+    const left = b2 ? boxText(b2.el) : null;
+    r.boxLen = left === null ? null : left.length;
     return r;
   };
+  const table = () => { const ct = chatTable(w); if (!ct) throw new Error('대화 표를 못 찾음'); return ct; };
   // 원글 찾느라 올린 화면을 맨 아래로 돌려놓는다 — 위로 올라간 채 두면 다음 답장 때 최신 글이 표에 없다
-  const toBottom = () => { try { const sb = w.scrollAreas()[0].scrollBars()[0]; if (sb.value() < 0.999) { sb.value = 1; delay(0.5); return true; } } catch (e) {} return false; };
-  const searchBtn = () => { try { return w.buttons().find((b) => { try { return b.description() === '검색'; } catch (e) { return false; } }) || null; } catch (e) { return null; } };
-  const searchField = () => { try { return w.textFields().find((f) => { try { return /검색/.test(String(f.description())); } catch (e) { return false; } }) || null; } catch (e) { return null; } };
+  const toBottom = () => { const ct = chatTable(w); const v = ct && ct.bar ? axVal(ct.bar, 'AXValue') : null; if (typeof v === 'number' && v < 0.999) { axSet(ct.bar, 'AXValue', 1); delay(0.5); return true; } return false; };
+  const searchBtn = () => buttonDescribed(w, '검색');
+  const searchField = () => axKids(w, 'AXTextField').find((f) => /검색/.test(String(axStr(f, 'AXDescription') || ''))) || null;
   // 돋보기 검색 칸을 닫고, 검색으로 옛 글 묶음만 불러온 표를 「최하단으로」로 최신 글까지 되돌린다 — 그대로 두면 다음 답장 때 최신 글이 표에 없다
   const restore = () => {
     const r = {};
-    try { if (searchField()) { const b = searchBtn(); if (b) { b.actions.byName('AXPress').perform(); delay(0.6); } r.searchClosed = !searchField(); } } catch (e) {}
-    try { const lb = w.buttons().find((b) => { try { return b.description() === '최하단으로'; } catch (e) { return false; } }); if (lb) { lb.actions.byName('AXPress').perform(); delay(1.5); r.latest = true; } } catch (e) {}
+    if (searchField()) { const b = searchBtn(); if (b) { axPress(b); delay(0.6); } r.searchClosed = !searchField(); }
+    const lb = buttonDescribed(w, '최하단으로');
+    if (lb) { axPress(lb); delay(1.5); r.latest = true; }
     r.scrolledToBottom = toBottom();
     return r;
   };
@@ -146,11 +126,10 @@ function run(argv) {
     if (header()) return done({ step: 'REPLY_ALREADY_OPEN', header: header() });
     const b0 = box();
     if (!b0) return done({ step: 'NO_INPUT_BOX' });
-    if (norm(b0.el.value()).length) return done({ step: 'BOX_NOT_EMPTY', head: norm(b0.el.value()).slice(0, 40) });
+    const had = mustText(b0.el);
+    if (had.length) return done({ step: 'BOX_NOT_EMPTY', head: had.slice(0, 40) });
 
-    // 말풍선 값은 한 번에 읽는다(줄마다 읽으면 130줄에 37초 걸렸다)
-    const sa0 = w.scrollAreas()[0];
-    const tb = sa0.tables()[0];
+    const { area: sa0, table: tb, bar: sb } = table();
     const want = norm(target.text || '');
     const isMedia = target.kind === 'media';
     const needCtx = isMedia || target.dup === true;
@@ -160,27 +139,26 @@ function run(argv) {
     // 긴 글은 말풍선에 앞부분만 보일 수 있다 — 100자 넘게 보이는 앞부분이 DB 글 앞부분과 같으면 같은 글
     const textEq = (tv, dv) => { const a = norm(tv); const b = norm(dv); if (a === b) return true; const cut = a.replace(/\s*(…|\.\.\.)?\s*(전체보기)?\s*$/, ''); return cut.length >= 100 && b.startsWith(cut); };
     const sigEq = (t, s) => (s === 'M' ? t.k === 'M' : (t.k === 'T' && String(s).startsWith('T:') && textEq(t.v, String(s).slice(2))));
-    // 표의 행을 글(T)·사진/동영상/파일(M)로 읽는다 — 날짜 줄 등 둘 다 아닌 행은 뺀다(DB 쪽도 같은 기준으로 뺐다)
+    // 표의 행을 글(T)·사진/동영상/파일(M)로 읽는다 — 날짜 줄 등 둘 다 아닌 행은 뺀다(DB 쪽도 같은 기준으로 뺐다).
+    // el: 메뉴를 열 요소(글은 그 글칸, 사진·동영상·파일은 글칸이 없어 행의 칸), path: 표 안 자리(줄·칸·글칸 차례 — 다시 읽었을 때 같은 자리인지 견준다)
     const items = () => {
-      let vals = null; let btns = null;
-      try { vals = tb.rows.uiElements.textAreas.value(); } catch (e) { vals = null; }
-      if (!vals) return null;
-      if (needCtx) { try { btns = tb.rows.uiElements.buttons.description(); } catch (e) { btns = null; } }
       const list = [];
-      vals.forEach((cells, i) => {
+      tableCells(tb).forEach((cells, i) => {
         let it = null;
-        (cells || []).forEach((tas, c) => (tas || []).forEach((v, j) => { if (!it) it = { k: 'T', v: norm(v), path: [i, c, j] }; }));
-        if (!it && btns && btns[i]) (btns[i] || []).forEach((ds, c) => { if (!it && (ds || []).some((x) => String(x) === '공유')) it = { k: 'M', path: [i, c] }; });
+        cells.forEach((c, ci) => {
+          let j = 0;
+          for (const e of c.els) { if (e.role !== 'AXTextArea') continue; if (!it) it = { k: 'T', v: norm(e.value), el: e.el, path: [i, ci, j] }; j++; }
+        });
+        if (!it && needCtx) cells.forEach((c, ci) => { if (!it && c.els.some((e) => e.role === 'AXButton' && e.desc === '공유')) it = { k: 'M', el: c.cell, path: [i, ci] }; });
         if (it) list.push(it);
       });
       return list;
     };
     const scan = () => {
       const list = items();
-      if (!list) return { hits: [], rows: 0 };
       const cands = [];
       list.forEach((t, x) => { if (isMedia ? t.k === 'M' : (t.k === 'T' && t.v === want)) cands.push(x); });
-      if (!needCtx) return { hits: cands.map((x) => list[x].path), rows: list.length };
+      if (!needCtx) return { hits: cands.map((x) => list[x]), rows: list.length };
       // 앞뒤 글 맞추기: 볼 수 있는 앞뒤(최대 5개)가 전부 DB와 같고, 합쳐 2개 이상 맞은 자리만 그 글로 본다
       const ok = []; const scores = [];
       cands.forEach((x) => {
@@ -189,29 +167,30 @@ function run(argv) {
         scores.push([x, b, a]);
         if (b === Math.min(K, ctxB.length, x) && a === Math.min(K, ctxA.length, list.length - 1 - x) && b + a >= Math.min(2, ctxB.length + ctxA.length)) ok.push(x);
       });
-      return { hits: ok.map((x) => list[x].path), rows: list.length, cands: cands.length, scores: scores.slice(0, 8) };
+      return { hits: ok.map((x) => list[x]), rows: list.length, cands: cands.length, scores: scores.slice(0, 8) };
     };
+    const paths = (hits) => hits.map((h) => h.path);
     const search = (qs) => {
-      const b0 = searchBtn();
-      if (!b0) return 'NO_SEARCH_BUTTON';
-      if (searchField()) { try { b0.actions.byName('AXPress').perform(); } catch (e) {} delay(0.8); }
-      try { b0.actions.byName('AXPress').perform(); } catch (e) { return 'SEARCH_PRESS_FAILED'; }
+      const sbtn = searchBtn();
+      if (!sbtn) return 'NO_SEARCH_BUTTON';
+      if (searchField()) { axPress(sbtn); delay(0.8); }
+      axPress(sbtn);
       let f = null;
       for (let i = 0; i < 8 && !f; i++) { delay(0.25); f = searchField(); }
       if (!f) return 'NO_SEARCH_FIELD';
-      try { f.value = qs; } catch (e) { return 'SEARCH_SET_FAILED'; }
+      axSet(f, 'AXValue', qs);
       delay(0.5);
-      try { f.actions.byName('AXConfirm').perform(); } catch (e) { return 'SEARCH_CONFIRM_FAILED'; }
+      if (axStr(f, 'AXValue') !== qs) return 'SEARCH_SET_FAILED';
+      axDo(f, 'AXConfirm');
       return null;
     };
-    const sb = (() => { try { return sa0.scrollBars()[0]; } catch (e) { return null; } })();
+    const barValue = () => { const v = sb ? axVal(sb, 'AXValue') : null; return typeof v === 'number' ? v : null; };
     let s = scan();
     // 창이 위로 올라가 있으면 표에 최신 글이 없다 — 맨 위로 가기 전에 먼저 맨 아래로 내려 다시 본다(바쁜 방의 몇 분 전 글)
     if (!s.hits.length && sb) {
-      let v = 1;
-      try { v = sb.value(); } catch (e) {}
-      if (v < 0.999 || s.rows < 5) {
-        try { sb.value = 1; } catch (e) {}
+      const v = barValue();
+      if ((v !== null && v < 0.999) || s.rows < 5) {
+        axSet(sb, 'AXValue', 1);
         delay(1);
         s = scan();
         out.bottomFirst = true;
@@ -233,7 +212,7 @@ function run(argv) {
     let pages = 0;
     while (!s.hits.length && sb && pages < 5) {
       // 스크롤 막대 값 0 = 맨 위. 맨 위로 가면 카톡이 이전 기록을 더 불러온다
-      try { sb.value = 0; } catch (e) { break; }
+      axSet(sb, 'AXValue', 0);
       pages++;
       delay(1);
       s = scan();
@@ -241,103 +220,99 @@ function run(argv) {
     out.rows = s.rows; out.pages = pages; out.hitCount = s.hits.length;
     if (needCtx) out.ctx = { cands: s.cands, scores: s.scores };
     if (!s.hits.length) return done({ step: 'TARGET_NOT_ON_SCREEN' });
-    if (s.hits.length > 1) return done({ step: 'TARGET_AMBIGUOUS', hits: s.hits });
+    if (s.hits.length > 1) return done({ step: 'TARGET_AMBIGUOUS', hits: paths(s.hits) });
     // 스크롤 막대 값 = (말풍선 위 - 표 위 + 말풍선 높이/2 - 영역 높이/2) / (표 높이 - 영역 높이)
-    // 사진·동영상·파일은 글칸이 없다 — 행의 칸(AXCell, AXShowMenu 있음)에 메뉴를 연다
-    const pick = (hit) => (isMedia ? tb.rows[hit[0]].uiElements[hit[1]] : tb.rows[hit[0]].uiElements[hit[1]].textAreas[hit[2]]);
+    const top = (el) => { const v = axPos(el); if (!v) throw new Error('자리를 못 읽음'); return v[1]; };
+    const tall = (el) => { const v = axSize(el); if (!v) throw new Error('크기를 못 읽음'); return v[1]; };
     let bubble = null;
     let moves = 0;
     for (let attempt = 0; ; attempt++) {
-    if (attempt >= 3) return done({ step: 'TARGET_MOVED', attempts: attempt });
-    const hit = s.hits[0];
-    bubble = pick(hit);
-    const [saY, saH] = [sa0.position()[1], sa0.size()[1]];
-    const visible = () => { const y = bubble.position()[1]; const h = bubble.size()[1]; const cy = y + h / 2; return (cy >= saY && cy <= saY + saH) || (y <= saY && y + h >= saY + saH); };
-    // 표가 커지면(수백~천 줄) 막대 값과 표 높이가 비례하지 않아 위 계산이 계속 빗나간다.
-    // 첫 번째는 위 계산으로 옮기고, 그다음부터는 방금 움직인 거리(표 y 변화 ÷ 막대 값 변화)로 남은 거리를 나눠 다시 옮긴다(최대 8번).
-    let m = 0;
-    let shown = true;
-    let pxPerUnit = null;
-    while (!visible()) {
-      if (!sb || m >= 8) { shown = false; break; }
-      const ty = tb.position()[1]; const th = tb.size()[1];
-      const cur = sb.value();
-      const need = (saY + saH / 2) - (bubble.position()[1] + bubble.size()[1] / 2);
-      const next = pxPerUnit === null
-        ? ((bubble.position()[1] - ty) + bubble.size()[1] / 2 - saH / 2) / Math.max(1, th - saH)
-        : cur + need / pxPerUnit;
-      try { sb.value = Math.max(0, Math.min(1, next)); } catch (e) { return done({ step: 'SCROLL_FAILED', err: String(e).slice(0, 120) }); }
-      m++;
-      delay(0.5);
-      const dv = sb.value() - cur; const dy = tb.position()[1] - ty;
-      if (Math.abs(dv) > 1e-6 && dy !== 0) pxPerUnit = dy / dv;
-    }
-    moves += m;
-    if (!shown) {
-      if (doSearch() && s.hits.length === 1) continue;
-      return done({ step: 'TARGET_NOT_VISIBLE', moves });
-    }
-    // 옮기는 동안 카톡이 위쪽 기록을 더 불러오면 행 번호가 밀린다 — 다시 찾아 같은 자리인지 본다
-    // (시험에서 밀린 번호로 사진 대신 파일 말풍선을 열었다 — 인용 검사가 막았다)
-    const s2 = scan();
-    if (s2.hits.length === 1 && s2.hits[0].join() === hit.join()) break;
-    out.shifted = (out.shifted || 0) + 1;
-    s = s2;
-    if (s.hits.length !== 1) return done({ step: s.hits.length ? 'TARGET_AMBIGUOUS' : 'TARGET_MOVED', hits: s.hits });
+      if (attempt >= 3) return done({ step: 'TARGET_MOVED', attempts: attempt });
+      const hit = s.hits[0];
+      bubble = hit.el;
+      const [saY, saH] = [top(sa0), tall(sa0)];
+      const visible = () => { const y = top(bubble); const h = tall(bubble); const cy = y + h / 2; return (cy >= saY && cy <= saY + saH) || (y <= saY && y + h >= saY + saH); };
+      // 표가 커지면(수백~천 줄) 막대 값과 표 높이가 비례하지 않아 위 계산이 계속 빗나간다.
+      // 첫 번째는 위 계산으로 옮기고, 그다음부터는 방금 움직인 거리(표 y 변화 ÷ 막대 값 변화)로 남은 거리를 나눠 다시 옮긴다(최대 8번).
+      let m = 0;
+      let shown = true;
+      let pxPerUnit = null;
+      while (!visible()) {
+        if (!sb || m >= 8) { shown = false; break; }
+        const ty = top(tb); const th = tall(tb);
+        const cur = barValue();
+        const need = (saY + saH / 2) - (top(bubble) + tall(bubble) / 2);
+        const next = pxPerUnit === null
+          ? ((top(bubble) - ty) + tall(bubble) / 2 - saH / 2) / Math.max(1, th - saH)
+          : cur + need / pxPerUnit;
+        axSet(sb, 'AXValue', Math.max(0, Math.min(1, next)));
+        m++;
+        delay(0.5);
+        const dv = barValue() - cur; const dy = top(tb) - ty;
+        if (Math.abs(dv) > 1e-6 && dy !== 0) pxPerUnit = dy / dv;
+      }
+      moves += m;
+      if (!shown) {
+        if (doSearch() && s.hits.length === 1) continue;
+        return done({ step: 'TARGET_NOT_VISIBLE', moves });
+      }
+      // 옮기는 동안 카톡이 위쪽 기록을 더 불러오면 행 번호가 밀린다 — 다시 찾아 같은 자리인지 본다
+      // (시험에서 밀린 번호로 사진 대신 파일 말풍선을 열었다 — 인용 검사가 막았다)
+      const s2 = scan();
+      if (s2.hits.length === 1 && s2.hits[0].path.join() === hit.path.join()) { bubble = s2.hits[0].el; break; }
+      out.shifted = (out.shifted || 0) + 1;
+      s = s2;
+      if (s.hits.length !== 1) return done({ step: s.hits.length ? 'TARGET_AMBIGUOUS' : 'TARGET_MOVED', hits: paths(s.hits) });
     }
     out.moves = moves;
-    if (!isMedia && norm(bubble.value()) !== want) return done({ step: 'TARGET_MOVED' });
+    if (!isMedia && boxText(bubble) !== want) return done({ step: 'TARGET_MOVED' });
 
     // 말풍선 메뉴는 이 채팅 창을 사용자가 보던 창 위로 올린다(2026-11-27·12-07 실측). 메뉴를 쓴 직후 카톡을 숨겼다 바로 보이면 창이 다시
     // 보던 창 아래로 내려가고 답장 상태는 그대로다. 단 사용자의 마지막 누름이 화면 키보드 판 위였으면 보이는 순간 다시 위로 와
     // 깜빡이기만 한다(SKILL.md §8-6) — 그때는 부른 쪽이 KAKAO_NO_LOWER=1을 주고, 여기서는 건드리지 않는다(부른 쪽이 조작이 끝난 뒤
     // 숨겨 둔다). 카톡이 맨 앞 앱이면(사용자가 쓰는 중) 건드리지 않는다.
     const lower = () => {
-      try {
-        const no = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_NO_LOWER');
-        if (p.frontmost() || (!no.isNil() && ObjC.unwrap(no) === '1')) return;
-        p.visible = false;
-        for (let i = 0; i < 25 && p.visible(); i++) delay(0.02);
-        p.visible = true;
-        for (let i = 0; i < 25 && !p.visible(); i++) delay(0.02);
-        out.lowered = true;
-      } catch (e) { out.lowered = false; }
+      if (appIsFront(p.pid) || envGet('KAKAO_NO_LOWER') === '1') return;
+      out.lowered = setVisible(p.pid, false) && setVisible(p.pid, true);
     };
-    bubble.actions.byName('AXShowMenu').perform();
-    let menu = null;
-    for (let i = 0; i < 60 && !menu; i++) { try { if (bubble.menus.length) menu = bubble.menus[0]; } catch (e) {} if (!menu) delay(0.05); }
+    // 메뉴가 떠 있는 동안 카톡이 이 호출에 대답하지 않을 수 있다 — 이 호출만 1초까지 기다리고, 메뉴가 떴는지는 아래에서 따로 본다
+    axTimeout(1);
+    axDo(bubble, 'AXShowMenu');
+    axTimeout(10);
+    const menu = waitFor(() => axKids(bubble, 'AXMenu')[0] || null, 60, 0.05);
     if (!menu) { lower(); return done({ step: 'NO_BUBBLE_MENU' }); }
     // 1:1·일반방 메뉴에는 「답장」, 오픈채팅 메뉴에는 「댓글」만 있다
-    let names = null;
-    for (let i = 0; i < 12 && !names; i++) { try { names = menu.menuItems.name().map(String); } catch (e) { delay(0.1); } }
-    if (!names) { try { menu.actions.byName('AXCancel').perform(); } catch (e) {} lower(); return done({ step: 'MENU_UNREADABLE' }); }
+    const menuItems = waitFor(() => { const xs = axKids(menu, 'AXMenuItem'); return xs.length ? xs : null; }, 12, 0.1);
+    if (!menuItems) { axDo(menu, 'AXCancel'); lower(); return done({ step: 'MENU_UNREADABLE' }); }
+    const names = menuItems.map((x) => String(axStr(x, 'AXTitle')));
     const kind = names.indexOf('답장') >= 0 ? '답장' : names.indexOf('댓글') >= 0 ? '댓글' : null;
     out.kind = kind;
     if (!kind) {
       out.menuItems = names.filter((x) => x && x !== 'null');
-      try { menu.actions.byName('AXCancel').perform(); } catch (e) {}
+      axDo(menu, 'AXCancel');
       lower();
       return done({ step: 'NO_REPLY_ITEM' });
     }
-    if (userActed()) { try { menu.actions.byName('AXCancel').perform(); } catch (e) {} lower(); return failClose({ step: 'USER_ACTED', at: 'menu' }); }
-    try { menu.menuItems.byName(kind).actions.byName('AXPress').perform(); } catch (e) { lower(); return failClose({ step: 'MENU_PRESS_FAILED', err: String(e).slice(0, 120) }); }
+    if (userActed()) { axDo(menu, 'AXCancel'); lower(); return failClose({ step: 'USER_ACTED', at: 'menu' }); }
+    axTimeout(1);
+    axPress(menuItems[names.indexOf(kind)]);
+    axTimeout(10);
     // 메뉴를 고르면 메뉴는 바로 닫힌다 — 창은 답장 칸이 뜨기를 기다리지 않고 곧바로 내린다(위에 떠 있는 시간을 줄인다)
     lower();
     let h = null;
     for (let i = 0; i < 40 && !h; i++) { delay(0.1); h = header(); }
     if (!h) return done({ step: 'REPLY_PANEL_NOT_SHOWN' });
     out.header = h;
-    let quotes = [];
-    try { quotes = w.textAreas.value().map(norm); } catch (e) {}
+    const quotes = axKids(w, 'AXTextArea').map((x) => norm(axStr(x, 'AXValue')));
     out.quote = (quotes[0] || '').slice(0, 60);
-    if (isMedia) out.quotes = quotes.map((q) => q.slice(0, 40));
+    if (isMedia) out.quotes = quotes.map((qv) => qv.slice(0, 40));
     const fw = flat(want);
     const fl = flat(want.split('\n')[0]);
     // 사진·동영상·파일 인용은 「사진」·「파일: <파일 이름>」처럼 보인다 — quotes 힌트 중 하나가 들어 있어야 한다
     const hints = (Array.isArray(target.quotes) ? target.quotes : []).map(flat).filter((x) => x.length);
     // 인용은 첫 줄만 보이고 「…」로 잘릴 수 있다 — 앞 10자 이상이 원글 앞부분과 같거나, 인용이 원글 첫 줄 전체와 같으면 같은 글로 본다
     // (첫 줄이 10자보다 짧은 여러 줄 글은 앞 10자 규칙만으로는 늘 틀렸다)
-    const quoteOk = isMedia ? quotes.some((q) => hints.some((hv) => flat(q).indexOf(hv) >= 0)) : quotes.some((q) => { const fq = flat(q).replace(/(…|\.\.\.)$/, '').trim(); return fq === fw || (fq.length >= Math.min(10, fw.length) && fw.startsWith(fq)) || (fq.length > 0 && fq === fl); });
+    const quoteOk = isMedia ? quotes.some((qv) => hints.some((hv) => flat(qv).indexOf(hv) >= 0)) : quotes.some((qv) => { const fq = flat(qv).replace(/(…|\.\.\.)$/, '').trim(); return fq === fw || (fq.length >= Math.min(10, fw.length) && fw.startsWith(fq)) || (fq.length > 0 && fq === fl); });
     if (!quoteOk) return failClose({ step: 'REPLY_TARGET_MISMATCH', why: 'quote' });
     const author = String(target.author || '');
     const headerOk = h === author + '에게 ' + kind || (target.self === true && h === '나에게 ' + kind);
@@ -345,24 +320,26 @@ function run(argv) {
 
     const b = box();
     if (!b || b.desc !== kind + ' 메시지 입력') return failClose({ step: 'NO_REPLY_BOX', desc: b ? b.desc : null });
-    if (norm(b.el.value()).length) return failClose({ step: 'BOX_NOT_EMPTY_AFTER_REPLY' });
+    if (mustText(b.el).length) return failClose({ step: 'BOX_NOT_EMPTY_AFTER_REPLY' });
     if (mode === 'open') return done({ ok: true, step: 'REPLY_OPEN' });
 
-    b.el.value = msg;
-    if (fault() === 'partial') { delay(0.3); b.el.value = msg.slice(0, 14); }
+    axSet(b.el, 'AXValue', msg);
+    if (fault === 'partial') { delay(0.3); axSet(b.el, 'AXValue', msg.slice(0, 14)); }
     let got = '';
-    for (let i = 0; i < 4; i++) { delay(0.5); got = norm(b.el.value()); if (got === norm(msg)) break; }
+    for (let i = 0; i < 4; i++) { delay(0.5); got = mustText(b.el); if (got === norm(msg)) break; }
     if (got !== norm(msg)) return failClose({ step: 'VALUE_MISMATCH', want: msg.length, got: got.length });
     if (mode === 'set') return done({ ok: true, step: 'SET_ONLY', len: msg.length });
 
-    const btns = w.buttons.whose({ name: '전송' })();
-    if (!btns.length) return failClose({ step: 'NO_SEND_BUTTON' });
+    const sendBtn = buttonNamed(w, '전송');
+    if (!sendBtn) return failClose({ step: 'NO_SEND_BUTTON' });
     // 답장 상태가 풀렸으면 보통 글로 나간다
     if (!header()) return failClose({ step: 'REPLY_CLOSED_BEFORE_SEND' });
     if (userActed()) return failClose({ step: 'USER_ACTED', at: 'send' });
-    try { btns[0].actions.byName('AXPress').perform(); } catch (e) { /* 카톡은 AXPress에 오류를 내도 실제로 보낸다 — DB로 확인 */ }
+    axPress(sendBtn); // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
     delay(1);
-    try { const b2 = box(); out.boxAfter = b2 ? norm(b2.el.value()).length : -1; } catch (e) {}
+    const b2 = box();
+    const after = b2 ? boxText(b2.el) : null;
+    out.boxAfter = after === null ? -1 : after.length;
     out.panelAfter = !!header();
     out.restore = restore();
     return done({ ok: true, step: 'PRESSED' });
