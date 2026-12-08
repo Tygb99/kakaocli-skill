@@ -108,7 +108,8 @@ function userGuard(se, p, title, listWin, peek) {
     let id = '';
     try { id = fw.attributes.byName('AXIdentifier').value() || ''; } catch (e) {}
     spec = { title: name == null ? '' : String(name), frame: fw.position().concat(fw.size()).map(Math.round), main: id === 'Main Window' };
-    try { const fe = p.attributes.byName('AXFocusedUIElement').value(); spec.role = fe.role(); spec.desc = String(fe.description() || ''); } catch (e) {}
+    const fe = focusedEl(p);
+    if (fe) { spec.role = fe.role; spec.desc = fe.desc; }
   } catch (e) { return 'FRONT_FOCUS_UNKNOWN'; }
   const stop = frontStop(spec, title, listWin);
   if (!stop && !peek) USER = spec;
@@ -140,7 +141,7 @@ function rowReturnOpen(se, p, main, list, row, title, winName = '카카오톡') 
   try { list.focused = true; } catch (e) {}
   const focused = () => {
     try {
-      const role = p.attributes.byName('AXFocusedUIElement').value().role();
+      const role = (focusedEl(p) || {}).role;
       return isMain() && p.attributes.byName('AXFocusedWindow').value().name() === winName && ['AXTable', 'AXOutline', 'AXRow', 'AXCell'].indexOf(role) >= 0;
     } catch (e) { return false; }
   };
@@ -165,7 +166,8 @@ function refocus(se, p, spec) {
   const focusedWin = () => { try { return p.attributes.byName('AXFocusedWindow').value(); } catch (e) { return null; } };
   const fieldBack = () => {
     if (spec.role !== 'AXTextArea') return true;
-    try { const fe = p.attributes.byName('AXFocusedUIElement').value(); return fe.role() === spec.role && String(fe.description() || '') === spec.desc; } catch (e) { return false; }
+    const fe = focusedEl(p);
+    return !!fe && fe.role === spec.role && fe.desc === spec.desc;
   };
   const res = (step) => ({ step, ms: Date.now() - t0 });
   const front = frontPid(se);
@@ -201,6 +203,14 @@ function axArr(el, attr) {
   return out;
 }
 function axStr(el, attr) { const v = axGet(el, attr); if (!v) return null; try { return ObjC.unwrap(ObjC.castRefToObject(v)); } catch (e) { return null; } }
+// 초점 요소의 역할·설명 {role, desc}. System Events로 AXFocusedUIElement를 읽으면 그 요소를 가리킬 참조를 만들려고 창들을 앞에서부터
+// 하나씩 훑어(본창 목록 줄·말풍선까지) 사람이 쓰는 계정에서 한 번에 수십 초 걸렸다(2026-12-08 실측 47.5초, 직접 물으면 수십 ms).
+function focusedEl(p) {
+  const v = axGet($.AXUIElementCreateApplication(p.unixId()), 'AXFocusedUIElement');
+  if (!v) return null;
+  const el = ObjC.castRefToObject(v);
+  return { role: axStr(el, 'AXRole'), desc: String(axStr(el, 'AXDescription') || '') };
+}
 function axWindowsNow(p) { return axArr($.AXUIElementCreateApplication(p.unixId()), 'AXWindows'); }
 // before에 없던 창 가운데 제목이 wanted(제목 없는 대화 목록 창은 '')인 창이 생길 때까지 기다린다.
 function awaitNewWindow(p, wanted, before, ms) {

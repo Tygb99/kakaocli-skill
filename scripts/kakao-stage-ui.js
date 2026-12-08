@@ -116,6 +116,17 @@ function uncover(se, p, canLower, out) {
 }
 
 function ident(w) { try { return w.attributes.byName('AXIdentifier').value() || ''; } catch (e) { return ''; } }
+// 초점 요소의 역할·설명을 접근성 C 호출로 직접 읽는다. System Events로 AXFocusedUIElement를 읽으면 참조를 만들려고 창들을 앞에서부터 훑어
+// 사람이 쓰는 계정에서 수십 초 걸렸다(kakao-open-ui.js focusedEl과 같음, 2026-12-08 실측 47.5초).
+ObjC.import('ApplicationServices');
+function focusedEl(pid) {
+  const get = (el, attr) => { const r = Ref(); return $.AXUIElementCopyAttributeValue(el, $(attr), r) === 0 ? r[0] : null; };
+  const str = (el, attr) => { const v = get(el, attr); if (!v) return null; try { return ObjC.unwrap(ObjC.castRefToObject(v)); } catch (e) { return null; } };
+  const v = get($.AXUIElementCreateApplication(pid), 'AXFocusedUIElement');
+  if (!v) return null;
+  const el = ObjC.castRefToObject(v);
+  return { role: str(el, 'AXRole'), desc: String(str(el, 'AXDescription') || '') };
+}
 function mainWindow(p) { try { return p.windows().find((w) => ident(w) === 'Main Window') || null; } catch (e) { return null; } }
 function minimized(w) { try { return w.attributes.byName('AXMinimized').value() === true; } catch (e) { return false; } }
 function chatWindows(p, title) {
@@ -256,9 +267,9 @@ function run(argv) {
         try { out.focusIsTarget = String(p.attributes.byName('AXFocusedWindow').value().name()).normalize('NFC') === String(a1).normalize('NFC'); } catch (e) { out.focusIsTarget = null; }
         try {
           const fw = p.attributes.byName('AXFocusedWindow').value();
-          const fe = p.attributes.byName('AXFocusedUIElement').value();
+          const fe = focusedEl(p.unixId());
           out.focusWin = { title: String(fw.name()), frame: fw.position().concat(fw.size()).map(Math.round), main: ident(fw) === 'Main Window' };
-          try { out.focusWin.role = fe.role(); out.focusWin.desc = String(fe.description() || ''); } catch (e) {}
+          if (fe) { out.focusWin.role = fe.role; out.focusWin.desc = fe.desc; }
         } catch (e) {}
       }
       return done({ ok: true, step: 'READY' });
