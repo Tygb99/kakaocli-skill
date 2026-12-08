@@ -75,8 +75,10 @@
 글은 보낸 뒤 DB에 남은 글 전체를 파일과 글자 대조해 CONTENT SAME을 찍고, DB 글로 SENT <logId> len=… sha=… first="…" 줄을 남긴다
 (다르면 FAIL CONTENT_MISMATCH). 파일이 낡은 글이면 낡은 글이 SAME으로 나간다 — 보낼 글은 보내기 직전에 새로 쓰고 미리보기로 확인한다.
 창 이름이 --chat-id 방과 달라 다른 방으로 나갔으면 FAIL WRONG_ROOM chat=<실제 방>(다시 보내지 않는다).
-끝 줄: SENT_OK <KST> | REPLY_OK logId=… to=… | DRYRUN_OK | OPEN_OK … | NOTICE_OK … | FOUND <n> | PREVIEW_ONLY | SEND_DUPLICATE … | FAIL <단계>
-종료 코드: 0 성공, 1 실패, 2 미리보기, 3 같은 글 또 보내기 막음.
+프로필에 send_guard(보내기 검사 파일, kakao_engine.py 머리말)가 있으면 미리보기·--dry-run·--send 전에 그 검사를 부르고, 막으면 카톡을 건드리지 않고
+  BLOCKED_<까닭> 줄로 멈춘다(--open-only·--notice·--find는 보내기가 아니라 검사하지 않는다).
+끝 줄: SENT_OK <KST> | REPLY_OK logId=… to=… | DRYRUN_OK | OPEN_OK … | NOTICE_OK … | FOUND <n> | PREVIEW_ONLY | SEND_DUPLICATE … | BLOCKED_<까닭> | FAIL <단계>
+종료 코드: 0 성공, 1 실패, 2 미리보기, 3 같은 글 또 보내기 막음, 4 보내기 검사(send_guard)가 막음.
 모듈로: run([...인자]) → 종료 코드, 낸 줄은 OUT.  send(chat_id, text, ...) → (성공 여부, 줄 목록).
 권한: 손쉬운 사용(System Events), 전체 디스크 접근(DB 확인).
 """
@@ -470,6 +472,7 @@ def prepare(ap: argparse.ArgumentParser, a: argparse.Namespace) -> int:
                  + (f" via={json.dumps(r['via'], ensure_ascii=False)}" if r['via'] else ''))
         emit(f'FOUND {len(rooms)}')
         return 0
+    room: dict[str, Any] = {}
     if key and a.chat_id is not None:
         try:
             room = E.room_info(prof, key, me, a.chat_id)
@@ -492,6 +495,14 @@ def prepare(ap: argparse.ArgumentParser, a: argparse.Namespace) -> int:
             except RuntimeError as e:
                 emit(f'FAIL {e}')
                 return 1
+    if not act and prof.send_guard:
+        why = E.guard_check(prof, {
+            'profile': prof.name, 'chat_id': a.chat_id, 'room': room, 'reply_to': a.reply_to,
+            'kinds': [kind for kind, _ in a.items], 'mentions': list(a.mention), 'mention_users': list(a.mention_user), 'me': me,
+            'mode': 'send' if a.send else 'dry-run' if a.dry_run else 'preview'})
+        if why:
+            emit(f'BLOCKED_{why}')
+            return E.SEND_BLOCKED_EXIT
     if not a.window:
         emit('FAIL NO_WINDOW_TITLE 방 제목을 DB에서 못 정했다 — --window로 준다')
         return 1

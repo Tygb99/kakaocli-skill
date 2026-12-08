@@ -373,6 +373,7 @@ python3 scripts/kakao-send.py --chat-id <CHAT_ID> --file msg.txt --mention-user 
 | `FAIL WINDOW_OPEN_FAILED <이유>`·`AMBIGUOUS` | 창을 못 열었다. 같은 이름 줄이 여럿인데 DB로 차례를 못 정했으면 `--open-hint`(§8-2). 이유가 `ROOM_IN_FOLDER`면 「조용한 채팅방」 안의 방이라 본창 목록에 줄이 없다 — 그 방 창을 사람이 열어 둬야 한다(내 오픈프로필 묶음 안의 1:1은 이 오류가 아니다 — 프로필 줄을 거쳐 연다, §8-2) |
 | `SENT <logId> len=… sha=… first="…"` | 보낸 뒤 DB에 실제로 들어간 글로 만든 영수증 줄(보고는 이 줄로 쓴다) |
 | `SEND_DUPLICATE <곳> <먼저 logId>` | 이 방에 이 도구로 마지막에 보낸 글과 글자까지 같아 보내지 않았다(종료 코드 3). 일부러 또 보내려면 `--again` |
+| `BLOCKED_<까닭>` | 프로필 `send_guard` 검사가 막았다(종료 코드 4). 카톡을 건드리지 않았고 보내지 않았다. 검사 파일을 못 읽거나 검사가 오류를 내도 막는다(`BLOCKED_GUARD_ERROR …`) |
 | `STAGE {…}` | 끝 줄 바로 앞에 나오는 창 정리 결과(§8-6): `CLEAR`·`LOWERED`, 보던 창을 가려 숨겨 두었으면 `HIDDEN_COVERED`, 숨겨져 있던 앱이거나 에이전트 전용 계정이라 다시 숨겼으면 `REHIDDEN` |
 | `RAISE waited=…s for=…` | 창을 앞으로 내는 일 앞에서, 사용자가 보통 창을 누르기를 그만큼 기다렸다(§8-6, 한 실행에 `--raise-wait`초까지) |
 | `RAISE_RISK <까닭> <일>` | 기다려도 마지막 누름이 화면 키보드 판 위(`OSK_CLICK`)·Dock 같은 떠 있는 판 위(`PANEL_CLICK`)거나 포인터가 화면 키보드 판 위(`OSK_HOVER`)다 — 창이 보던 창 위에 뜰 수 있다. 그대로 진행한다 |
@@ -482,7 +483,7 @@ python3 scripts/kakao-send.py --chat-id <CHAT_ID> --file msg.txt --mention-user 
 
 ### 8-5. 카톡 앱을 둘 쓸 때 — 계정 설정(프로필) `--profile`, 또는 `--bundle-id`·`--pid`
 
-- 한 맥에서 카톡 앱을 둘(본 계정, 복제한 앱의 다른 계정) 쓰면 계정마다 번들 ID·DB·열쇠·내 user id·잠금 파일이 다르다. 이것을 JSON 파일 하나에 이름을 붙여 적어 두고 `--profile <이름>`(또는 환경변수 `KAKAO_PROFILE`)으로 고른다. 파일 위치는 환경변수 `KAKAO_PROFILES`, 없으면 이 스킬 폴더의 `profiles.local.json`(저장소에 올리지 않는다). 항목은 `scripts/kakao_engine.py` 머리말에 있다: `bundle_id`, `app`(꺼져 있으면 뒤에서 켤 앱 경로), `env_file`과 그 안의 이름(`key_env`·`db_env`·`user_env`), `keep_open`(연 창을 열어 둘지), `agent_only`(사람이 직접 쓰지 않는 계정 — 헷갈리는 창을 엔진이 닫아도 된다), `front_open`(사용자가 그 카톡을 쓰는 중에 닫힌 다른 방 창을 열어 글을 넣을지, 기본 true), `front_borrow`(사용자가 그 카톡을 쓰는 중에도 사진·파일·답장·멘션을 초점을 빌려 할지, 기본 false) — 둘 다 §8-6.
+- 한 맥에서 카톡 앱을 둘(본 계정, 복제한 앱의 다른 계정) 쓰면 계정마다 번들 ID·DB·열쇠·내 user id·잠금 파일이 다르다. 이것을 JSON 파일 하나에 이름을 붙여 적어 두고 `--profile <이름>`(또는 환경변수 `KAKAO_PROFILE`)으로 고른다. 파일 위치는 환경변수 `KAKAO_PROFILES`, 없으면 이 스킬 폴더의 `profiles.local.json`(저장소에 올리지 않는다). 항목은 `scripts/kakao_engine.py` 머리말에 있다: `bundle_id`, `app`(꺼져 있으면 뒤에서 켤 앱 경로), `env_file`과 그 안의 이름(`key_env`·`db_env`·`user_env`), `keep_open`(연 창을 열어 둘지), `agent_only`(사람이 직접 쓰지 않는 계정 — 헷갈리는 창을 엔진이 닫아도 된다), `front_open`(사용자가 그 카톡을 쓰는 중에 닫힌 다른 방 창을 열어 글을 넣을지, 기본 true), `front_borrow`(사용자가 그 카톡을 쓰는 중에도 사진·파일·답장·멘션을 초점을 빌려 할지, 기본 false) — 둘 다 §8-6. `send_guard`(보내기 검사 파이썬 파일)를 적으면 미리보기·`--dry-run`·`--send` 직전에 그 파일의 `check(info)`를 부르고, 까닭을 돌려주면 `BLOCKED_<까닭>`·종료 코드 4로 카톡을 건드리지 않고 멈춘다 — 그 계정만의 규칙(예: 단체방에는 주인이 부른 때만 보내기)을 스킬 밖에 둔다.
 - 에이전트 전용 계정이 따로 있어도 보내는 코드를 복사해 두 벌로 두지 않는다. 얇은 실행 파일이 프로필만 정해 `kakao-send.py`의 `run()`을 부르게 한다(예: 본 계정용 문은 에이전트 계정과의 1:1을 막고, 에이전트용 문은 답장이 안 붙으면 보통 글로 보내기를 기본으로 켠다).
 - 꺼져 있는 대상 카톡은 `open -g -j`로 뒤에서 켠다(프로필에 `app`이 있을 때, `--no-launch`면 켜지 않는다). 자동 로그인이 켜져 있어야 본창이 뜬다. 2026-12-07 둘 다 꺼진 상태에서 켜고 글 보내기까지 6.1초·17.5초(목록 700줄 계정), 보던 창을 가린 시간 0초.
 

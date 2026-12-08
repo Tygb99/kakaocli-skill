@@ -16,8 +16,11 @@ kakao-send.py가 이 모듈을 쓴다. 한 맥에서 카톡 앱을 둘(본 계�
                                                              보낸 뒤에는 앱을 숨겨 둔다(창이 사용자 화면에 남지 않게 — 보낼 때만 잠깐 보인다)
               "front_open": true,                             false면 사용자가 이 카톡을 앞에 두고 쓰는 중일 때 닫힌 다른 방 창을 열지 않고 기다린다(FRONT_OPEN 끔,
                                                              열려 있는 창에 글만 넣는 FRONT_SAFE는 그대로)
-              "front_borrow": false}}                        true면 사용자가 이 카톡을 앞에 두고 쓰는 중에도 사진·파일·답장·멘션·공지·창만 열기를
+              "front_borrow": false,                         true면 사용자가 이 카톡을 앞에 두고 쓰는 중에도 사진·파일·답장·멘션·공지·창만 열기를
                                                              초점을 잠깐 빌려 하고 돌려놓는다(kakao-send.py FRONT_BORROW). false면 사용자가 카톡을 떠날 때까지 기다린다
+              "send_guard": ""}}                             보내기 검사 파이썬 파일. 있으면 보내기(미리보기·--dry-run·--send) 직전에 그 파일의 check(info)를 부르고,
+                                                             빈 글이 아닌 값을 돌려주면 보내지 않는다(guard_check — 끝 줄 BLOCKED_<값>, 종료 코드 4).
+                                                             그 계정만의 규칙(예: 단체방에는 주인이 부른 때만)을 스킬 밖에 둔다
 프로필을 안 쓰면(이름 없음) 예전처럼 환경변수 KAKAO_BUNDLE_ID·KAKAO_PID·KAKAO_DB_KEY·KAKAO_DB_PATH·KAKAO_USER_ID·KAKAO_ENV_FILE을 쓴다.
 열쇠는 어디에도 출력하지 않는다.
 """
@@ -27,6 +30,7 @@ import contextlib
 import ctypes
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -47,6 +51,7 @@ DEFAULT_BUNDLE = 'com.kakao.KakaoTalkMac'
 DEFAULT_STATE = '~/.cache/kakaocli-skill'
 SEND_LOCK_WAIT_SEC = 30.0
 SEND_DUPLICATE_EXIT = 3
+SEND_BLOCKED_EXIT = 4
 
 
 def _expand(p: str) -> str:
@@ -69,6 +74,7 @@ class Profile:
     agent_only: bool
     front_borrow: bool = False
     front_open: bool = True
+    send_guard: str = ''
 
     def env(self, name: str) -> str:
         """env 파일(있으면)에서 먼저, 없으면 환경변수·KAKAO_ENV_FILE에서 값을 읽는다."""
@@ -125,7 +131,24 @@ def load_profile(name: str = '') -> Profile:
         dedupe_file=_expand(raw.get('dedupe_file', '')) or os.path.join(state, 'send-dedupe.json'),
         dedupe_prefix=raw.get('dedupe_prefix') or f'kakao-{label}',
         keep_open=bool(raw.get('keep_open', False)), agent_only=bool(raw.get('agent_only', False)),
-        front_borrow=bool(raw.get('front_borrow', False)), front_open=bool(raw.get('front_open', True)))
+        front_borrow=bool(raw.get('front_borrow', False)), front_open=bool(raw.get('front_open', True)),
+        send_guard=_expand(raw.get('send_guard', '')))
+
+
+def guard_check(prof: Profile, info: dict[str, Any]) -> str:
+    """프로필 send_guard 파일의 check(info)를 부른다. '' = 보내도 된다, 아니면 막는 까닭(끝 줄 BLOCKED_<까닭>).
+    파일을 못 읽거나 check가 오류를 내면 막는다 — 검사를 둔 계정은 검사를 못 하면 보내지 않는다.
+    info: profile, chat_id, room(room_info 값, 못 읽었으면 {}), reply_to, kinds(text·photo·attach 순서대로), mentions, mention_users, me,
+          mode(preview·dry-run·send). 부를 때마다 파일을 새로 읽는다(고친 규칙이 오래 도는 프로세스에도 바로 든다)."""
+    try:
+        spec = importlib.util.spec_from_file_location(f'kakao_send_guard_{prof.name}', prof.send_guard)
+        if spec is None or spec.loader is None:
+            raise ImportError('불러올 수 없는 파일')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return str(mod.check(info) or '')
+    except Exception as e:  # noqa: BLE001 — 어떤 오류든 막는 쪽으로
+        return f'GUARD_ERROR {prof.send_guard} {type(e).__name__}: {e}'
 
 
 def _lsappinfo(*args: str) -> str:
