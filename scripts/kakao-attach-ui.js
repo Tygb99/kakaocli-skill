@@ -15,14 +15,16 @@
 ObjC.import('Foundation');
 ObjC.import('CoreGraphics');
 // 접근성 도우미(kakao-ax.js)를 이 파일 옆에서 읽어 들인다. 다른 곳에 두었으면 환경변수 KAKAO_AX_LIB.
-(function () {
+// 읽어 들이는 데 약 0.05초가 들어, 인자만 보고 끝나는 경우에는 읽지 않게 run이 화면을 다루기 직전에 부른다.
+function loadAx() {
+  if (typeof kakaoProcess === 'function') return;
   const env = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_AX_LIB');
   const self = ObjC.deepUnwrap($.NSProcessInfo.processInfo.arguments).find((a) => /kakao-[a-z]+-ui\.js$/.test(a)) || '';
   const path = env.isNil() ? self.replace(/[^/]*$/, 'kakao-ax.js') : ObjC.unwrap(env);
   const src = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
   if (src.isNil()) throw new Error('kakao-ax.js를 못 읽음: ' + path);
   (0, eval)(ObjC.unwrap(src));
-})();
+}
 
 // el 아래에서 역할(과 설명)이 맞는 첫 요소를 깊이 depth까지 찾는다. 줄이 많은 목록·표·계층 보기 속으로는 들어가지 않는다.
 function findRole(el, role, desc, depth) {
@@ -116,6 +118,7 @@ function axSelectRows(sheet, sames) {
 
 function run(argv) {
   const [title, mode, ...names] = argv;
+  loadAx();
   const out = { ok: false, step: '', front0: frontName() };
   const done = (o) => {
     Object.assign(out, o);

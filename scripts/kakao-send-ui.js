@@ -10,19 +10,22 @@
 // 대상 앱: 환경변수 KAKAO_BUNDLE_ID(기본 com.kakao.KakaoTalkMac), KAKAO_PID(있으면 그 PID 하나만, 번들 ID가 다르면 멈춤).
 ObjC.import('Foundation');
 // 접근성 도우미(kakao-ax.js)를 이 파일 옆에서 읽어 들인다. 다른 곳에 두었으면 환경변수 KAKAO_AX_LIB.
-(function () {
+// 읽어 들이는 데 약 0.05초가 들어, 인자만 보고 끝나는 경우에는 읽지 않게 run이 화면을 다루기 직전에 부른다.
+function loadAx() {
+  if (typeof kakaoProcess === 'function') return;
   const env = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_AX_LIB');
   const self = ObjC.deepUnwrap($.NSProcessInfo.processInfo.arguments).find((a) => /kakao-[a-z]+-ui\.js$/.test(a)) || '';
   const path = env.isNil() ? self.replace(/[^/]*$/, 'kakao-ax.js') : ObjC.unwrap(env);
   const src = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
   if (src.isNil()) throw new Error('kakao-ax.js를 못 읽음: ' + path);
   (0, eval)(ObjC.unwrap(src));
-})();
+}
 
 function run(argv) {
   const [title, file, mode] = argv;
   let phase = 'start';
   try {
+    loadAx();
     const k = kakaoProcess();
     if (k.err) return JSON.stringify(Object.assign({ ok: false, step: k.err }, k));
     const p = k.p;

@@ -14,14 +14,16 @@
 // 출력: 한 줄 JSON {ok, step, texts: [글자 값…]}
 ObjC.import('Foundation');
 // 접근성 도우미(kakao-ax.js)를 이 파일 옆에서 읽어 들인다. 다른 곳에 두었으면 환경변수 KAKAO_AX_LIB.
-(function () {
+// 읽어 들이는 데 약 0.05초가 들어, 인자만 보고 끝나는 경우에는 읽지 않게 run이 화면을 다루기 직전에 부른다.
+function loadAx() {
+  if (typeof kakaoProcess === 'function') return;
   const env = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_AX_LIB');
   const self = ObjC.deepUnwrap($.NSProcessInfo.processInfo.arguments).find((a) => /kakao-[a-z]+-ui\.js$/.test(a)) || '';
   const path = env.isNil() ? self.replace(/[^/]*$/, 'kakao-ax.js') : ObjC.unwrap(env);
   const src = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
   if (src.isNil()) throw new Error('kakao-ax.js를 못 읽음: ' + path);
   (0, eval)(ObjC.unwrap(src));
-})();
+}
 
 const BOARD_NAMES = ['공지', '톡게시판'];
 // 공지 창 속 웹 화면의 설명: 메뉴로 열면 「공지」, 채팅 창의 공지 띠를 눌러 열면 톡보드 게시글 창이라 「게시글」(2026-12-08)
@@ -52,6 +54,7 @@ function run(argv) {
   const out = { ok: false, step: '', texts: [] };
   const done = (o) => JSON.stringify(Object.assign(out, o));
   if (!title) return done({ step: 'NO_TITLE' });
+  loadAx();
   let p;
   try {
     const k = kakaoProcess();

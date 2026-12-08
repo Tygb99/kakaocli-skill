@@ -37,14 +37,16 @@
 // 출력: 한 줄 JSON.
 ObjC.import('Foundation');
 // 접근성 도우미(kakao-ax.js)를 이 파일 옆에서 읽어 들인다. 다른 곳에 두었으면 환경변수 KAKAO_AX_LIB.
-(function () {
+// 읽어 들이는 데 약 0.05초가 들어, 인자만 보고 끝나는 경우에는 읽지 않게 run이 화면을 다루기 직전에 부른다.
+function loadAx() {
+  if (typeof kakaoProcess === 'function') return;
   const env = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_AX_LIB');
   const self = ObjC.deepUnwrap($.NSProcessInfo.processInfo.arguments).find((a) => /kakao-[a-z]+-ui\.js$/.test(a)) || '';
   const path = env.isNil() ? self.replace(/[^/]*$/, 'kakao-ax.js') : ObjC.unwrap(env);
   const src = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
   if (src.isNil()) throw new Error('kakao-ax.js를 못 읽음: ' + path);
   (0, eval)(ObjC.unwrap(src));
-})();
+}
 
 // 화면에 보이는 창을 앞에서 뒤 순서로(모든 층). 50×50보다 작은 것과 거의 투명한 덮개는 뺀다.
 function stack() {
@@ -162,6 +164,7 @@ function run(argv) {
   const done = (o) => JSON.stringify(Object.assign(out, o));
   let p;
   try {
+    loadAx();
     const k = kakaoProcess();
     if (k.err) return done(Object.assign({ step: k.err }, k));
     p = k.p;
