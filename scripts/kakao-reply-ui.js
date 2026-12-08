@@ -103,7 +103,7 @@ function run(argv) {
   // 원글 찾느라 올린 화면을 맨 아래로 돌려놓는다 — 위로 올라간 채 두면 다음 답장 때 최신 글이 표에 없다
   const toBottom = () => { const ct = chatTable(w); const v = ct && ct.bar ? axVal(ct.bar, 'AXValue') : null; if (typeof v === 'number' && v < 0.999) { axSet(ct.bar, 'AXValue', 1); delay(0.5); return true; } return false; };
   const searchBtn = () => buttonDescribed(w, '검색');
-  const searchField = () => axKids(w, 'AXTextField').find((f) => /검색/.test(String(axStr(f, 'AXDescription') || ''))) || null;
+  const searchField = () => searchFieldOf(w);
   // 돋보기 검색 칸을 닫고, 검색으로 옛 글 묶음만 불러온 표를 「최하단으로」로 최신 글까지 되돌린다 — 그대로 두면 다음 답장 때 최신 글이 표에 없다
   const restore = () => {
     const r = {};

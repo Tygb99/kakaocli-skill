@@ -192,6 +192,15 @@ function tableCells(table) {
     return { el, role, value, desc };
   }) })));
 }
+// 돋보기로 여는 검색 칸(본창의 방 검색, 채팅 창의 대화 내 검색). 없으면 null.
+// 이 칸은 접근성 「설명」이 비어 있고 종류가 검색 칸(AXSearchField, 종류 이름 「텍스트 필드 검색」)이다 — 2026-12-09 실측.
+// 예전 System Events의 description은 설명이 없으면 종류 이름을 돌려줘서 「검색」이 든 설명으로 찾을 수 있었다.
+function searchFieldOf(w) {
+  return axKids(w, 'AXTextField').find((f) => {
+    const [sub, kind, desc] = axMany(f, ['AXSubrole', 'AXRoleDescription', 'AXDescription']);
+    return sub === 'AXSearchField' || /검색/.test(String(kind || '') + String(desc || ''));
+  }) || null;
+}
 function sheetsOf(w) { return axKids(w, 'AXSheet'); }
 // 창의 닫기 단추를 누른다. 시트가 떠 있으면(무언가 하는 중) 닫지 않는다.
 function closeWindow(w) {

@@ -404,9 +404,9 @@ function run(argv) {
     if (!main) return done({ step: 'NO_CHAT_TAB' });
     // 본창 검색 칸이 열려 있으면 목록이 검색어로 걸러져 방 줄이 없다(2026-12-07: 다른 도구가 넣은 검색어가 남아 33줄 목록이 1줄이었다).
     // 칸 값을 비워도 목록은 그대로라 「검색」 단추를 눌러 칸을 닫는다.
-    if (axKids(main, 'AXTextField').some((f) => String(axStr(f, 'AXDescription') || '').indexOf('검색') >= 0)) {
+    if (searchFieldOf(main)) {
       const sb = buttonDescribed(main, '검색');
-      if (sb) { axPress(sb); out.searchClosed = !!waitFor(() => axKids(main, 'AXTextField').length === 0, 12, 0.1); }
+      if (sb) { axPress(sb); out.searchClosed = !!waitFor(() => !searchFieldOf(main), 12, 0.1); }
     }
     lap('tab');
 
