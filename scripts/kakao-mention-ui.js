@@ -20,6 +20,17 @@ ObjC.import('CoreGraphics');
 
 const CHIP = '\uFFFC';
 
+// 사용자가 이 카톡을 쓰는 중에 빌려 쓰는 동안(부른 쪽이 KAKAO_FRONT_T0에 시작 시각을 준다) 사용자가 키나 마우스를 눌렀는가.
+// 멘션은 대상 창을 주 창으로 두는데, 카톡이 맨 앞 앱이면 그 창이 키를 받는다 — 치던 글이 우리 글에 섞일 수 있어 키·전송 전마다 본다.
+// 이 스크립트가 PID로 보낸 키는 이 시계에 안 잡힌다(2026-12-08 실측).
+function userActed() {
+  const v = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_FRONT_T0');
+  const t0 = v.isNil() ? 0 : Number(ObjC.unwrap(v));
+  if (!t0) return false;
+  const since = Date.now() / 1000 - t0;
+  return $.CGEventSourceSecondsSinceLastEventType(0, 10) < since || $.CGEventSourceSecondsSinceLastEventType(0, 1) < since;
+}
+
 function kakaoProcess(se) {
   const env = $.NSProcessInfo.processInfo.environment;
   const get = (k) => { const v = env.objectForKey(k); return v.isNil() ? '' : ObjC.unwrap(v); };
@@ -100,6 +111,7 @@ function run(argv) {
       if (!makeMain()) return fail({ step: 'WINDOW_NOT_MAIN', name, k });
       box.focused = true; delay(0.2);
       const before = chips();
+      if (userActed()) return fail({ step: 'USER_ACTED', at: 'at-key', name, k });
       key(19, true);  // 키 코드 19 = 숫자 2, Shift와 함께 = @
       let tb = null;
       for (let i = 0; i < 20 && !tb; i++) { delay(0.15); tb = picker(); }
@@ -138,6 +150,7 @@ function run(argv) {
       try { stillSelected = rows2[same[0]].attributes.byName('AXSelected').value(); } catch (e) {}
       if (!stillSelected) return fail({ step: 'ROW_NOT_SELECTED_BEFORE_RETURN', name, k });
       if (val().indexOf(name) < 0) return fail({ step: 'BOX_CHANGED_BEFORE_RETURN', name, k });
+      if (userActed()) return fail({ step: 'USER_ACTED', at: 'return', name, k });
       out.returned += 1;
       key(36, false);  // 키 코드 36 = Return
       let ok = false;
@@ -155,6 +168,7 @@ function run(argv) {
     if (mode === 'set') return done({ ok: true, step: 'SET_ONLY' });
     const btns = w.buttons.whose({ name: '전송' })();
     if (!btns.length) return fail({ step: 'NO_SEND_BUTTON' });
+    if (userActed()) return fail({ step: 'USER_ACTED', at: 'send' });
     try { btns[0].actions.byName('AXPress').perform(); } catch (e) { /* 카톡은 AXPress에 오류를 내도 실제로 보낸다 — DB로 확인 */ }
     delay(1);
     try { out.boxAfter = val().length; } catch (e) {}

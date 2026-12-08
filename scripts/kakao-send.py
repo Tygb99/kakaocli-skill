@@ -91,7 +91,7 @@ import shutil
 import sys
 import tempfile
 import time
-from typing import Any
+from typing import Any, Callable
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -237,6 +237,9 @@ def low_gate(a: argparse.Namespace, what: str) -> str:
     """창을 앞으로 내는 일 앞에서 부른다. 사용자의 마지막 누름이 화면 키보드 판 위면 그 창이 보던 창 위로 가므로(SKILL.md §8-6)
     보통 창을 누를 때까지 잠깐 기다려 본다 — 이번 실행을 통틀어 --raise-wait초까지. 못 기다려도 진행한다(돌려주는 값: 남은 까닭,
     아래에 놓일 때면 ''). 올라온 창은 cover()가 조작이 끝나는 즉시 숨긴다(2026-12-08 사용자 「올라오더라도 바로 내려가게」)."""
+    if RUN.get('borrow'):
+        # 사용자가 이 카톡을 앞에 두고 쓰는 중이다 — 창은 맨 앞 앱 안에서 나오므로 다른 앱 창을 가릴 일이 없다
+        return ''
     if RUN.get('low_until') is None:
         RUN['low_until'] = time.time() + a.raise_wait
     RUN['raised'] = True
@@ -247,6 +250,37 @@ def low_gate(a: argparse.Namespace, what: str) -> str:
         RUN['risky'] = True
         emit(f'RAISE_RISK {why} {what}: {RAISE_WHY.get(why, why)} — 창이 보던 창 위에 뜰 수 있다. 가리면 조작이 끝나는 즉시 숨긴다')
     return why
+
+
+def borrow(a: argparse.Namespace, what: str, call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """사용자가 이 카톡을 앞에 두고 쓰는 중에 초점을 가져가는 조작(사진·파일 시트, 답장 메뉴, 멘션, 공지 창)을 한다(FRONT_BORROW).
+    키 입력이 --quiet-gate초 멎었을 때, 쓰던 창을 조작 바로 직전에 읽어 두고(kakao-open-ui.js focus) 조작한 뒤 그 창·입력칸으로 돌려놓는다.
+    조작하는 동안 사용자가 키나 마우스를 누르면 화면 스크립트가 키를 받는 단계(「열기」·「N개 전송」·메뉴 항목·Return·「전송」) 앞에서
+    멈춘다(KAKAO_FRONT_T0 → USER_ACTED). 그사이 사용자가 카톡을 떠났으면 빌리지 않고 그냥 한다."""
+    if not RUN.get('borrow'):
+        return call()
+    if not quiet_gate(a, what):
+        return {'ok': False, 'step': 'QUIET_TIMEOUT'}
+    got = osa('kakao-open-ui.js', a.window, 'focus', timeout=30)
+    if got.get('step') == 'NOT_FRONT':
+        return call()
+    if not got.get('ok') or not isinstance(got.get('user'), dict):
+        return {'ok': False, 'step': f"APP_IS_FRONT {str(got.get('step')).replace('FRONT_', '')}"}
+    os.environ['KAKAO_FRONT_T0'] = f'{time.time():.3f}'
+    try:
+        res = call()
+    finally:
+        os.environ.pop('KAKAO_FRONT_T0', None)
+        back = restore_focus(a, got['user'])
+        emit(f"FRONT_BORROW {what} refocus={back.get('step')}")
+    if back.get('step') not in ('KEPT', 'RESTORED', 'LEFT'):
+        emit(f"FRONT_REFOCUS_FAILED {back.get('step')} — 쓰던 창으로 초점을 돌리지 못했다. 치는 글이 다른 방 창으로 갈 수 있다")
+    return res
+
+
+def restore_focus(a: argparse.Namespace, user: dict[str, Any]) -> dict[str, Any]:
+    """borrow()가 읽어 둔 쓰던 창·입력칸으로 초점을 돌린다(kakao-open-ui.js refocus)."""
+    return osa('kakao-open-ui.js', a.window, 'refocus', json.dumps(user, ensure_ascii=False), timeout=30)
 
 
 def cover() -> None:
@@ -593,7 +627,17 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
     if prep.get('front'):
         # 사용자가 이 카톡을 앞에 두고 쓰는 중이다 — 쓰는 방은 건드리지 않고, 다른 방의 열린 창에는 글만 넣는다(2026-12-07 사용자 요청)
         why = front_plan(prep, a)
-        if why:
+        if not why and not prep.get('open') and not prof.front_open:
+            why = 'NEEDS_OPEN 닫힌 다른 방 창을 열면 쓰던 창의 초점을 잠깐 가져간다(이 계정은 front_open 꺼짐)'
+        if why.startswith(('NEEDS_FOCUS', 'NEEDS_SHEET')) and prof.front_borrow:
+            # 사진·파일·답장·멘션·공지·창만 열기도 쓰는 중에 한다 — 키 입력이 멎었을 때 초점을 잠깐 빌리고 돌려놓는다(borrow).
+            # 닫힌 창은 FRONT_OPEN과 같은 길로 연다
+            RUN['borrow'] = True
+            front_safe = True
+            os.environ['KAKAO_FRONT_OPEN'] = '1'
+            os.environ['KAKAO_QUIET_GATE'] = f'{a.quiet_gate:g}'
+            emit(f"FRONT_BORROW {why.split()[0]} 사용자가 이 카톡을 쓰는 중 — 키 입력이 멎었을 때 초점을 잠깐 빌려 하고 쓰던 창·입력칸으로 돌려놓는다")
+        elif why:
             if not E.wait_not_front(pid, a.front_wait):
                 emit(f'FAIL APP_IS_FRONT {why} — 사용자가 이 카톡을 쓰는 중이다({a.front_wait:g}초 기다림). 보내지 않았다')
                 return 1
@@ -730,7 +774,7 @@ def dispatch(a: argparse.Namespace, key: str, me: int) -> int:
 def read_notice(a: argparse.Namespace) -> int:
     """그 방의 공지(톡게시판)를 읽어 찍는다. 평소 방 열기에서는 부르지 않는다 — 공지를 확인하라고 할 때만."""
     low_gate(a, '공지 창 열기')
-    res = osa('kakao-notice-ui.js', a.window, timeout=60)
+    res = borrow(a, '공지 창', lambda: osa('kakao-notice-ui.js', a.window, timeout=60))
     for part in res.get('banner') or []:
         emit('NOTICE_BANNER ' + json.dumps(part, ensure_ascii=False))
     for part in res.get('texts') or []:
@@ -939,7 +983,7 @@ def attach_ui(a: argparse.Namespace, mode: str, staged: list[str]) -> dict[str, 
     low_gate(a, '사진·파일 시트')
     names = [os.path.basename(p) for p in staged]
     uncover()
-    res = osa('kakao-attach-ui.js', a.window, mode, *names, timeout=150 if len(names) > 1 else 90)
+    res = borrow(a, '사진·파일 시트', lambda: osa('kakao-attach-ui.js', a.window, mode, *names, timeout=150 if len(names) > 1 else 90))
     if res.get('ok') and mode == 'send':
         # 시트가 닫혔다 — 올린 것이 DB에 들어오기를 기다리는 동안 보던 창을 가리고 있지 않게 한다
         cover()
@@ -1016,7 +1060,7 @@ def leaked(a: argparse.Namespace, key: str, me: int, before: int, lines: list[st
 
 
 def mention_ui(a: argparse.Namespace, path: str, mode: str) -> dict[str, object]:
-    return osa('kakao-mention-ui.js', a.window, path, mode, *a.mention, timeout=30 + 15 * len(a.mention))
+    return borrow(a, '멘션', lambda: osa('kakao-mention-ui.js', a.window, path, mode, *a.mention, timeout=30 + 15 * len(a.mention)))
 
 
 def mention_lines(att: str, want: int, lines: list[str], log_id: object) -> bool:
@@ -1175,7 +1219,9 @@ def reply_target(a: argparse.Namespace, key: str, me: int) -> dict[str, object]:
 
 
 def reply_ui(a: argparse.Namespace, mode: str, target_path: str, msg_path: str | None = None) -> dict[str, object]:
-    return osa('kakao-reply-ui.js', a.window, mode, target_path, *([msg_path] if msg_path else []), timeout=240)
+    call = lambda: osa('kakao-reply-ui.js', a.window, mode, target_path, *([msg_path] if msg_path else []), timeout=240)  # noqa: E731
+    # close·restore는 답장 「닫기」·검색 단추만 누른다(초점을 가져가지 않는다)
+    return borrow(a, '답장 메뉴', call) if mode in ('open', 'set', 'send') else call()
 
 
 def reply_link(row: list[Any], log_id: int, thread_root: int = 0) -> str | None:

@@ -126,6 +126,11 @@ function rowReturnOpen(se, p, main, list, row, title, winName = '카카오톡') 
   // 사용자가 이 카톡을 쓰는 중이면 줄을 고르기 전에 지금 쓰는 창을 읽는다(열면 안 되는 경우면 아무것도 건드리지 않는다)
   const stop = userGuard(se, p, title, winName === '');
   if (stop) return { step: stop };
+  // 사용자가 줄을 찾는 동안 다시 치기 시작했으면 초점을 가져가기 전에 멈춘다 — 예전엔 본창을 주 창으로 만든 뒤 Return 직전에야 봐서,
+  // 사람이 쓰는 계정에서 접근성 응답이 느릴 때 치던 글이 본창 목록으로 간 채 초점이 수십 초 떠나 있었다(2026-12-08 23:25, 돌려놓기만 48초)
+  const gate = Number(envGet('KAKAO_QUIET_GATE') || 0);
+  const loud = () => gate && $.CGEventSourceSecondsSinceLastEventType(0, 10) < gate;
+  if (USER && loud()) return { step: 'NOT_QUIET' };
   try { row.selected = true; } catch (e) { return { step: 'NO_SELECT' }; }
   if (!waitFor(() => { try { return row.selected() === true; } catch (e) { return false; } }, 10, 0.1)) return { step: 'SELECT_NOT_CONFIRMED' };
   const isMain = () => { try { return main.attributes.byName('AXMain').value() === true; } catch (e) { return false; } };
@@ -143,8 +148,7 @@ function rowReturnOpen(se, p, main, list, row, title, winName = '카카오톡') 
   if (!only()) return { step: 'SELECT_CHANGED' };
   // 사용자가 방금 키를 눌렀으면 새 창이 보던 창 위에 뜬다(kakao-stage-ui.js 머리말) — KAKAO_QUIET_GATE초가 안 지났으면 누르지 않는다.
   // 부른 쪽이 이미 기다렸지만 줄을 찾는 1초쯤 사이에 다시 타자를 시작했을 수 있어 Return 직전에 한 번 더 본다(0 = 로그인 세션, 10 = 키 누름).
-  const gate = Number(envGet('KAKAO_QUIET_GATE') || 0);
-  if (gate && $.CGEventSourceSecondsSinceLastEventType(0, 10) < gate) return { step: 'NOT_QUIET' };
+  if (loud()) return { step: 'NOT_QUIET' };
   const pid = p.unixId();
   for (const down of [true, false]) $.CGEventPostToPid(pid, $.CGEventCreateKeyboardEvent($(), 36, down)); // 36 = Return
   return { step: 'PRESSED' };
@@ -246,6 +250,7 @@ function run(argv) {
     if (USER && !out.refocus) {
       const spec = USER;
       USER = null;
+      out.user = spec;
       try { out.refocus = refocus(se, kakaoProcess(se).p, spec); } catch (e) { out.refocus = { step: 'AX_ERROR', err: String(e).slice(0, 120) }; }
     }
     if (restoreList) { const r = restoreList; restoreList = null; try { out.listRestored = r(); } catch (e) { out.listRestored = false; } }
@@ -253,6 +258,25 @@ function run(argv) {
     lap('end');
     return JSON.stringify(out);
   };
+  // focus·refocus: 사진·파일·답장·멘션처럼 초점을 가져가는 일을 사용자가 이 카톡을 쓰는 중에 할 때(kakao-send.py FRONT_BORROW),
+  // 그 일 직전에 쓰던 창을 읽고(focus — <창 제목>은 보낼 방, 그 방·본창·대화 목록 창을 쓰는 중이면 FRONT_<까닭>) 끝난 뒤 돌려놓는다
+  // (refocus — 셋째 인자가 focus가 준 user JSON). 창 열기와 같은 userGuard·refocus를 쓴다.
+  if (mode === 'focus' || mode === 'refocus') {
+    const k = kakaoProcess(se);
+    if (k.err) return done(Object.assign({ step: k.err }, k));
+    if (mode === 'refocus') {
+      let spec = null;
+      try { spec = JSON.parse(hint); } catch (e) { return done({ step: 'BAD_SPEC' }); }
+      const r = refocus(se, k.p, spec);
+      return done({ ok: ['KEPT', 'RESTORED', 'LEFT'].indexOf(r.step) >= 0, step: r.step, refocus: r });
+    }
+    const stop = userGuard(se, k.p, title || '', false, false);
+    const spec = USER;
+    USER = null;
+    if (stop) return done({ step: stop });
+    if (!spec) return done({ step: 'NOT_FRONT' });
+    return done({ ok: true, step: 'FOCUS', user: spec });
+  }
   // openlist: via 길 안에서만 쓴다 — 본창 줄의 Return까지만 누르고 그 제목의 창을 기다리지 않는다.
   if (mode !== 'find' && mode !== 'open' && mode !== 'openlist') return done({ step: 'BAD_MODE' });
   if (!title) return done({ step: 'NO_TITLE' });

@@ -20,6 +20,17 @@
 // 답장 상태 입력칸의 설명은 「답장 메시지 입력」(오픈채팅 「댓글 메시지 입력」), 답장 닫기 단추 설명은 「닫기」(창 닫기 단추는 「닫기 버튼」).
 // Return 키는 쓰지 않는다. 출력: 한 줄 JSON {ok, step, ...}. 실제 전송·답장 연결 판정은 DB(type 26 + attachment.src_logId, 또는 scope 3 + threadId).
 ObjC.import('Foundation');
+ObjC.import('CoreGraphics');
+
+// 사용자가 이 카톡을 쓰는 중에 빌려 쓰는 동안(부른 쪽이 KAKAO_FRONT_T0에 시작 시각을 준다) 사용자가 키나 마우스를 눌렀는가.
+// 말풍선 메뉴와 답장 칸은 키를 받는다 — 눌렀으면 메뉴 항목·「전송」을 누르지 않고 닫는다.
+function userActed() {
+  const v = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_FRONT_T0');
+  const t0 = v.isNil() ? 0 : Number(ObjC.unwrap(v));
+  if (!t0) return false;
+  const since = Date.now() / 1000 - t0;
+  return $.CGEventSourceSecondsSinceLastEventType(0, 10) < since || $.CGEventSourceSecondsSinceLastEventType(0, 1) < since;
+}
 
 function kakaoProcess(se) {
   const env = $.NSProcessInfo.processInfo.environment;
@@ -308,6 +319,7 @@ function run(argv) {
       lower();
       return done({ step: 'NO_REPLY_ITEM' });
     }
+    if (userActed()) { try { menu.actions.byName('AXCancel').perform(); } catch (e) {} lower(); return failClose({ step: 'USER_ACTED', at: 'menu' }); }
     try { menu.menuItems.byName(kind).actions.byName('AXPress').perform(); } catch (e) { lower(); return failClose({ step: 'MENU_PRESS_FAILED', err: String(e).slice(0, 120) }); }
     // 메뉴를 고르면 메뉴는 바로 닫힌다 — 창은 답장 칸이 뜨기를 기다리지 않고 곧바로 내린다(위에 떠 있는 시간을 줄인다)
     lower();
@@ -347,6 +359,7 @@ function run(argv) {
     if (!btns.length) return failClose({ step: 'NO_SEND_BUTTON' });
     // 답장 상태가 풀렸으면 보통 글로 나간다
     if (!header()) return failClose({ step: 'REPLY_CLOSED_BEFORE_SEND' });
+    if (userActed()) return failClose({ step: 'USER_ACTED', at: 'send' });
     try { btns[0].actions.byName('AXPress').perform(); } catch (e) { /* 카톡은 AXPress에 오류를 내도 실제로 보낸다 — DB로 확인 */ }
     delay(1);
     try { const b2 = box(); out.boxAfter = b2 ? norm(b2.el.value()).length : -1; } catch (e) {}

@@ -11,6 +11,7 @@
 // 대상 앱: 환경변수 KAKAO_BUNDLE_ID(기본 com.kakao.KakaoTalkMac), KAKAO_PID(있으면 그 PID 하나만, 번들 ID가 다르면 멈춤).
 // 출력: 한 줄 JSON {ok, step, view, front0, front1, ...}. 실제 전송 성공 판정은 이 출력이 아니라 DB의 새 행 type.
 ObjC.import('Foundation');
+ObjC.import('CoreGraphics');
 
 function kakaoProcess(se) {
   const env = $.NSProcessInfo.processInfo.environment;
@@ -142,6 +143,17 @@ function axSelectRows(pid, title, sames) {
   return { selected: axArr(list, 'AXSelectedRows').length };
 }
 
+// 사용자가 이 카톡을 쓰는 중에 빌려 쓰는 동안(부른 쪽이 KAKAO_FRONT_T0에 시작 시각을 준다) 사용자가 키나 마우스를 눌렀는가.
+// 열기 시트·확인 시트는 키를 받는다(이름을 치면 다른 파일이 골라지고 Return은 「열기」·「N개 전송」을 누른다) — 눌렀으면 그 단추를 누르지 않고 취소한다.
+// 이 스크립트는 키를 보내지 않는다(PID로 보낸 키는 이 시계에 안 잡힌다 — 2026-12-08 실측).
+function userActed() {
+  const v = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_FRONT_T0');
+  const t0 = v.isNil() ? 0 : Number(ObjC.unwrap(v));
+  if (!t0) return false;
+  const since = Date.now() / 1000 - t0;
+  return $.CGEventSourceSecondsSinceLastEventType(0, 10) < since || $.CGEventSourceSecondsSinceLastEventType(0, 1) < since;
+}
+
 function waitFor(fn, tries, step) {
   for (let i = 0; i < tries; i++) { const v = fn(); if (v) return v; delay(step || 0.25); }
   return null;
@@ -243,6 +255,7 @@ function run(argv) {
       if (pick.selected !== names.length) { cancelPanel(); return done({ step: 'NOT_ALL_SELECTED' }); }
       const openBtn = sg.buttons.byName('열기');
       if (!waitFor(() => { try { return openBtn.enabled(); } catch (e) { return false; } }, 12)) { cancelPanel(); return done({ step: 'NOT_SELECTED' }); }
+      if (userActed()) { cancelPanel(); return done({ step: 'USER_ACTED', at: 'open' }); }
       openBtn.actions.byName('AXPress').perform();
     } else if (list) {
       out.view = 'list';
@@ -257,6 +270,7 @@ function run(argv) {
       if (pick.err) { cancelPanel(); return done(Object.assign({ step: pick.err }, pick)); }
       const openBtn = sg.buttons.byName('열기');
       if (!waitFor(() => { try { return openBtn.enabled(); } catch (e) { return false; } }, 12)) { cancelPanel(); return done({ step: 'NOT_SELECTED' }); }
+      if (userActed()) { cancelPanel(); return done({ step: 'USER_ACTED', at: 'open' }); }
       openBtn.actions.byName('AXPress').perform();
     } else {
       // 아이콘 보기·갤러리 보기는 아직 다루지 않는다 — 보기 방식을 바꾸지 않고 멈춘다
@@ -273,10 +287,12 @@ function run(argv) {
     if (!confirm) { cancelPanel(); return done({ step: 'NO_CONFIRM_SHEET' }); }
     out.sheetButtons = confirm;
     const sheet = w.sheets[0];
-    if (mode === 'check' || confirm.indexOf(want) < 0) {
+    if (mode === 'check' || confirm.indexOf(want) < 0 || userActed()) {
+      const acted = mode !== 'check' && confirm.indexOf(want) >= 0;
       sheet.buttons.byName('취소').actions.byName('AXPress').perform();
       delay(0.5);
       const closed = !w.sheets.length;
+      if (acted) return done({ step: 'USER_ACTED', at: 'confirm', sheetClosed: closed });
       return done({ ok: confirm.indexOf(want) >= 0 && closed, step: confirm.indexOf(want) >= 0 ? 'CHECK_OK' : 'COUNT_MISMATCH', sheetClosed: closed });
     }
     sendPressed = true;

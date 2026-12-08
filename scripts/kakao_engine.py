@@ -12,8 +12,12 @@ kakao-send.py가 이 모듈을 쓴다. 한 맥에서 카톡 앱을 둘(본 계�
               "state_dir": "~/.cache/kakaocli-skill",        잠금·중복 기록을 둘 곳
               "lock_file": "...", "dedupe_file": "...", "dedupe_prefix": "kakao-<이름>",   따로 정하고 싶을 때만
               "keep_open": false,                            true면 이번에 연 채팅 창을 닫지 않고 열어 둔다(다음부터 창을 새로 열 일이 없다)
-              "agent_only": false}}                          true = 사람이 직접 쓰지 않는 계정. 헷갈리는 창(이름이 같은 방의 창)을 엔진이 닫아도 되고,
+              "agent_only": false,                           true = 사람이 직접 쓰지 않는 계정. 헷갈리는 창(이름이 같은 방의 창)을 엔진이 닫아도 되고,
                                                              보낸 뒤에는 앱을 숨겨 둔다(창이 사용자 화면에 남지 않게 — 보낼 때만 잠깐 보인다)
+              "front_open": true,                             false면 사용자가 이 카톡을 앞에 두고 쓰는 중일 때 닫힌 다른 방 창을 열지 않고 기다린다(FRONT_OPEN 끔,
+                                                             열려 있는 창에 글만 넣는 FRONT_SAFE는 그대로)
+              "front_borrow": false}}                        true면 사용자가 이 카톡을 앞에 두고 쓰는 중에도 사진·파일·답장·멘션·공지·창만 열기를
+                                                             초점을 잠깐 빌려 하고 돌려놓는다(kakao-send.py FRONT_BORROW). false면 사용자가 카톡을 떠날 때까지 기다린다
 프로필을 안 쓰면(이름 없음) 예전처럼 환경변수 KAKAO_BUNDLE_ID·KAKAO_PID·KAKAO_DB_KEY·KAKAO_DB_PATH·KAKAO_USER_ID·KAKAO_ENV_FILE을 쓴다.
 열쇠는 어디에도 출력하지 않는다.
 """
@@ -63,6 +67,8 @@ class Profile:
     dedupe_prefix: str
     keep_open: bool
     agent_only: bool
+    front_borrow: bool = False
+    front_open: bool = True
 
     def env(self, name: str) -> str:
         """env 파일(있으면)에서 먼저, 없으면 환경변수·KAKAO_ENV_FILE에서 값을 읽는다."""
@@ -118,7 +124,8 @@ def load_profile(name: str = '') -> Profile:
         lock_file=_expand(raw.get('lock_file', '')) or os.path.join(state, f'send-{bundle}.lock'),
         dedupe_file=_expand(raw.get('dedupe_file', '')) or os.path.join(state, 'send-dedupe.json'),
         dedupe_prefix=raw.get('dedupe_prefix') or f'kakao-{label}',
-        keep_open=bool(raw.get('keep_open', False)), agent_only=bool(raw.get('agent_only', False)))
+        keep_open=bool(raw.get('keep_open', False)), agent_only=bool(raw.get('agent_only', False)),
+        front_borrow=bool(raw.get('front_borrow', False)), front_open=bool(raw.get('front_open', True)))
 
 
 def _lsappinfo(*args: str) -> str:
