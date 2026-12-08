@@ -37,6 +37,7 @@ import re
 import subprocess
 import sys
 import time
+import types
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -139,13 +140,15 @@ def guard_check(prof: Profile, info: dict[str, Any]) -> str:
     """프로필 send_guard 파일의 check(info)를 부른다. '' = 보내도 된다, 아니면 막는 까닭(끝 줄 BLOCKED_<까닭>).
     파일을 못 읽거나 check가 오류를 내면 막는다 — 검사를 둔 계정은 검사를 못 하면 보내지 않는다.
     info: profile, chat_id, room(room_info 값, 못 읽었으면 {}), reply_to, kinds(text·photo·attach 순서대로), mentions, mention_users, me,
-          mode(preview·dry-run·send). 부를 때마다 파일을 새로 읽는다(고친 규칙이 오래 도는 프로세스에도 바로 든다)."""
+          mode(preview·dry-run·send). 부를 때마다 파일 원문을 새로 읽어 실행한다(고친 규칙이 오래 도는 프로세스에도 바로 든다).
+    파이썬의 모듈 불러오기를 쓰지 않는 것은, 그 길은 파일 크기와 고친 시각(초 단위)이 같으면 예전에 만들어 둔 번역본(.pyc)을 다시 써서
+    같은 초에 같은 크기로 고친 규칙이 안 들기 때문이다."""
     try:
-        spec = importlib.util.spec_from_file_location(f'kakao_send_guard_{prof.name}', prof.send_guard)
-        if spec is None or spec.loader is None:
-            raise ImportError('불러올 수 없는 파일')
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        with open(prof.send_guard, encoding='utf-8') as fh:
+            code = compile(fh.read(), prof.send_guard, 'exec')
+        mod = types.ModuleType(f'kakao_send_guard_{prof.name}')
+        mod.__file__ = prof.send_guard
+        exec(code, mod.__dict__)  # noqa: S102 — 계정 주인이 프로필에 적은 검사 파일이다
         return str(mod.check(info) or '')
     except Exception as e:  # noqa: BLE001 — 어떤 오류든 막는 쪽으로
         return f'GUARD_ERROR {prof.send_guard} {type(e).__name__}: {e}'
