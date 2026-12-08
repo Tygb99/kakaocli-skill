@@ -52,6 +52,7 @@ ln -s ~/skills/kakaocli-skill ~/.claude/skills/kakaocli-skill     # Claude Code.
 | `kakao_db.py` | env의 열쇠·DB 경로로 빠른 질의 (모듈·명령 겸용) |
 | `kakao-send.py` + `kakao-send-ui.js` | 채팅 창으로 글·사진·파일을 보내고 DB로 확인(보내기의 하나뿐인 입구) |
 | `kakao_engine.py` | 계정 설정(프로필), 대상 앱 찾기·뒤에서 켜기, 잠금, 같은 글 막기, 키 입력이 멎기를 기다리기, 방 정보(제목이 같은 방 가리기) |
+| `kakao-ax.js` | 화면 스크립트(`kakao-*-ui.js`)가 함께 쓰는 접근성 도우미 — System Events를 거치지 않고 카톡에 직접 묻는다(따로 실행하는 파일이 아니다) |
 | `kakao-stage-ui.js` | 보내기 전후 창 상태 읽기·정리(카톡 창이 보던 창 위로 올라오지 않게) |
 | `kakao-attach-ui.js` | 사진·파일을 「파일전송」 단추로 뒤에서 보내기(`--photo`·`--attach` 기본 길). 이름을 여러 개 주면 함께 골라 「사진 N장」 묶음 하나로 |
 | `kakao-open-ui.js` | 본창 채팅 목록에서 닫힌 채팅 창 열기(보낼 때 알아서, 또는 `--open-only`) |

@@ -1,0 +1,219 @@
+// 카톡 화면 스크립트(kakao-*-ui.js)가 함께 쓰는 접근성 도우미. System Events를 거치지 않고 접근성 C 호출로 카톡에 직접 묻는다.
+// 까닭(2026-12-08·09 실측, SKILL.md §8): System Events는 요소를 돌려줄 때 참조를 만들려고 앱의 창들을 앞에서부터 훑어
+// 목록·말풍선이 많은 계정에서 한 번에 수십 초가 걸렸고, 맨 앞 앱 하나 묻는 데도 0.5초였다. 직접 물으면 계정 크기와 상관없이 수 ms다.
+// 각 스크립트가 머리에서 이 파일을 읽어 들인다(같은 폴더, 또는 환경변수 KAKAO_AX_LIB). 따로 실행하는 파일이 아니다.
+// 읽어 들인 쪽에서 보이도록 맨 위 이름은 function·var로만 둔다(const·let은 밖에서 안 보인다).
+ObjC.import('Foundation');
+ObjC.import('AppKit');
+ObjC.import('ApplicationServices');
+ObjC.import('CoreGraphics');
+
+function envGet(k) {
+  const v = $.NSProcessInfo.processInfo.environment.objectForKey(k);
+  return v.isNil() ? '' : ObjC.unwrap(v);
+}
+
+function nfc(s) { return String(s === null || s === undefined ? '' : s).normalize('NFC'); }
+
+function waitFor(fn, tries, step) {
+  for (let i = 0; i < tries; i++) { const v = fn(); if (v) return v; delay(step || 0.25); }
+  return null;
+}
+
+function axGet(el, attr) { const r = Ref(); return $.AXUIElementCopyAttributeValue(el, $(attr), r) === 0 ? r[0] : null; }
+function axEl(el, attr) { const v = axGet(el, attr); return v ? ObjC.castRefToObject(v) : null; }
+// 배열 속성. 못 읽었으면 null(빈 배열과 구분한다 — 창 목록을 못 읽은 것을 「창이 없다」로 보지 않게).
+function axList(el, attr) {
+  const v = axGet(el, attr);
+  if (!v) return null;
+  const a = ObjC.castRefToObject(v);
+  const out = [];
+  for (let i = 0; i < Number(a.count); i++) out.push(a.objectAtIndex(i));
+  return out;
+}
+function axArr(el, attr) { return axList(el, attr) || []; }
+// 글자·숫자·참거짓 값. 없거나 요소·구조체 값이면 null.
+function axVal(el, attr) {
+  const v = axGet(el, attr);
+  if (!v) return null;
+  try { const u = ObjC.unwrap(ObjC.castRefToObject(v)); return typeof u === 'string' || typeof u === 'number' || typeof u === 'boolean' ? u : null; } catch (e) { return null; }
+}
+function axStr(el, attr) { const u = axVal(el, attr); return typeof u === 'string' ? u : null; }
+// 한 요소의 속성 여럿을 한 번에(왕복 한 번). 글자·숫자·참거짓이 아닌 값과 없는 속성은 null.
+function axMany(el, attrs) {
+  const r = Ref();
+  if ($.AXUIElementCopyMultipleAttributeValues(el, $(attrs), 0, r) !== 0) return attrs.map(() => null);
+  const a = ObjC.castRefToObject(r[0]);
+  const out = [];
+  for (let i = 0; i < Number(a.count); i++) {
+    let u = null;
+    try { u = ObjC.unwrap(a.objectAtIndex(i)); } catch (e) {}
+    out.push(typeof u === 'string' || typeof u === 'number' || typeof u === 'boolean' ? u : null);
+  }
+  return out;
+}
+function axKids(el, role) {
+  const all = axArr(el, 'AXChildren');
+  return role ? all.filter((k) => axStr(k, 'AXRole') === role) : all;
+}
+function axSame(a, b) { return !!a && !!b && !!$.CFEqual(a, b); }
+// 값 넣기. 0이면 됐다(카톡은 실제로 바꾸고도 오류 값을 돌려줄 때가 있어, 됐는지는 다시 읽어 본다).
+function axSet(el, attr, v) {
+  const cf = typeof v === 'boolean' ? $.NSNumber.numberWithBool(v) : typeof v === 'number' ? $.NSNumber.numberWithDouble(v) : typeof v === 'string' ? $(v) : v;
+  return $.AXUIElementSetAttributeValue(el, $(attr), cf);
+}
+function axDo(el, action) { return $.AXUIElementPerformAction(el, $(action)); }
+function axPress(el) { return axDo(el, 'AXPress'); }
+// 이 프로세스의 접근성 호출이 대답을 기다리는 시간(초). 카톡이 멈춰도 스크립트가 끝없이 기다리지 않게 머리에서 한 번 건다.
+function axTimeout(sec) { return $.AXUIElementSetMessagingTimeout($.AXUIElementCreateSystemWide(), sec); }
+
+// 자리·크기: AXValue 구조체(CGPoint 1·CGSize 2·CGRect 3)를 실수 배열로 푼다. 못 읽으면 null.
+// JXA가 아는 AXValueGetValue는 셋째 인자 형을 못 맞춰(「Ref has incompatible type」) 형을 다시 알려 준다.
+ObjC.bindFunction('AXValueGetValue', ['bool', ['id', 'int', 'void *']]);
+function axNumbers(el, attr, type, count) {
+  const v = axGet(el, attr);
+  if (!v) return null;
+  const data = $.NSMutableData.dataWithLength(8 * count);
+  if (!$.AXValueGetValue(ObjC.castRefToObject(v), type, data.mutableBytes)) return null;
+  const bin = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSISOLatin1StringEncoding));
+  const view = new DataView(new ArrayBuffer(8 * count));
+  for (let i = 0; i < 8 * count; i++) view.setUint8(i, bin.charCodeAt(i) & 255);
+  const out = [];
+  for (let i = 0; i < count; i++) out.push(view.getFloat64(8 * i, true));
+  return out;
+}
+function axPos(el) { return axNumbers(el, 'AXPosition', 1, 2); }
+function axSize(el) { return axNumbers(el, 'AXSize', 2, 2); }
+// [x, y, 폭, 높이]를 정수로.
+function axFrame(el) {
+  const f = axNumbers(el, 'AXFrame', 3, 4) || (() => { const p = axPos(el), s = axSize(el); return p && s ? p.concat(s) : null; })();
+  return f ? f.map(Math.round) : null;
+}
+
+// 환경변수 KAKAO_BUNDLE_ID(기본 com.kakao.KakaoTalkMac)·KAKAO_PID로 대상 카톡을 하나로 정한다. 접근성 호출 제한 시간(10초)도 여기서 건다.
+// {p: {pid, app(접근성 앱 요소), bundle}} 또는 {err: NO_APP|WRONG_APP|APP_COUNT|NO_AX_PERMISSION, …}.
+// NO_AX_PERMISSION: 이 스크립트를 띄운 프로그램(터미널·감시 프로그램)에 손쉬운 사용 권한이 없다 — 권한 없이는 창이 하나도 안 읽혀
+// 「창이 닫혀 있다」로 잘못 보이므로 먼저 가린다(예전에는 System Events가 그 권한을 대신 갖고 있었다).
+function kakaoProcess() {
+  const bundle = envGet('KAKAO_BUNDLE_ID') || 'com.kakao.KakaoTalkMac';
+  const pid = Number(envGet('KAKAO_PID') || 0);
+  if (!$.AXIsProcessTrusted()) return { err: 'NO_AX_PERMISSION' };
+  axTimeout(10);
+  const target = (n) => ({ p: { pid: n, app: $.AXUIElementCreateApplication(n), bundle } });
+  if (pid) {
+    const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
+    if (a.isNil()) return { err: 'NO_APP', pid };
+    const b = ObjC.unwrap(a.bundleIdentifier);
+    if (b !== bundle) return { err: 'WRONG_APP', pid, bundle: b, want: bundle };
+    return target(pid);
+  }
+  const as = $.NSRunningApplication.runningApplicationsWithBundleIdentifier($(bundle));
+  const n = Number(as.count);
+  if (!n) return { err: 'NO_APP', bundle };
+  if (n > 1) return { err: 'APP_COUNT', bundle, n };
+  return target(as.objectAtIndex(0).processIdentifier);
+}
+
+// 실행 중인 앱 정보는 물을 때마다 새로 받는다(들고 있는 객체는 런루프가 돌아야 바뀐다 — 이 스크립트에는 런루프가 없다).
+function runningApp(pid) { const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid); return a.isNil() ? null : a; }
+function appIsFront(pid) { const a = runningApp(pid); return !!a && !!a.active; }
+function appHidden(pid) { const a = runningApp(pid); return !!a && !!a.hidden; }
+// 맨 앞 앱. NSWorkspace가 들고 있는 값은 이 스크립트 안에서 낡는다(2026-12-09 실측: 런루프를 한 번씩 돌려도 271번 중 35번이 System Events와 달랐다) —
+// 화면에 창을 가진 앱들을 새로 받아 「맨 앞인가」를 묻는다. 창이 없는 앱이 맨 앞이면 NSWorkspace 값으로 대신한다.
+function frontApp() {
+  const ws = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0))) || [];
+  const tried = {};
+  for (const w of ws) {
+    const pid = w.kCGWindowOwnerPID;
+    if (tried[pid]) continue;
+    tried[pid] = true;
+    const a = runningApp(pid);
+    if (a && a.active) return a;
+  }
+  const a = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+  return a.isNil() ? null : a;
+}
+function frontPid() { const a = frontApp(); return a ? a.processIdentifier : -1; }
+function frontName() { const a = frontApp(); return a ? ObjC.unwrap(a.localizedName) : null; }
+// 앱 숨기기·보이기(다른 앱을 활성화하지 않는다). 바뀐 것이 읽힐 때까지 0.5초까지 기다리고 됐는지 돌려준다.
+function setVisible(pid, on) {
+  const a = runningApp(pid);
+  if (!a) return false;
+  if (on) a.unhide; else a.hide;
+  for (let i = 0; i < 25 && appHidden(pid) === on; i++) delay(0.02);
+  return appHidden(pid) !== on;
+}
+
+function appWindows(p) { return axArr(p.app, 'AXWindows'); }
+function winTitle(w) { return axStr(w, 'AXTitle') || ''; }
+function winIdent(w) { return axStr(w, 'AXIdentifier') || ''; }
+function windowsTitled(p, title) { return appWindows(p).filter((w) => nfc(winTitle(w)) === nfc(title)); }
+function mainWindow(p) { return appWindows(p).find((w) => winIdent(w) === 'Main Window') || null; }
+function focusedWindow(p) { return axEl(p.app, 'AXFocusedWindow'); }
+function isMainWin(w) { return axVal(w, 'AXMain') === true; }
+// 초점 요소의 역할·설명 {role, desc}. 없으면 null.
+function focusedEl(p) {
+  const el = axEl(p.app, 'AXFocusedUIElement');
+  return el ? { role: axStr(el, 'AXRole'), desc: String(axStr(el, 'AXDescription') || '') } : null;
+}
+// 메뉴 막대의 항목(예: menuItem(p, '창', '채팅')). 없으면 null. 하위 메뉴가 달린 항목은 누르면 메뉴가 펼쳐진 채 남는다(SKILL.md §8-8) — 부르는 쪽이 가린다.
+function menuItem(p, top, name) {
+  const bar = axEl(p.app, 'AXMenuBar');
+  const head = bar && axArr(bar, 'AXChildren').find((m) => axStr(m, 'AXTitle') === top);
+  const menu = head && axArr(head, 'AXChildren')[0];
+  return (menu && axArr(menu, 'AXChildren').find((m) => axStr(m, 'AXTitle') === name)) || null;
+}
+
+// 단추 이름: 제목이 있으면 제목, 없으면 설명(「전송」·「취소」·「열기」 같은 단추를 이름으로 찾을 때).
+function axName(el) { const [t, d] = axMany(el, ['AXTitle', 'AXDescription']); return t || d || ''; }
+function buttonNamed(parent, name) { return axKids(parent, 'AXButton').find((b) => axName(b) === name) || null; }
+function buttonDescribed(parent, desc) { return axKids(parent, 'AXButton').find((b) => axStr(b, 'AXDescription') === desc) || null; }
+// 메시지 입력칸 {el, desc}(설명에 「메시지 입력」이 든 글 상자 — 답장 상태면 「답장 메시지 입력」). 없으면 null.
+function chatBox(w) {
+  for (const sa of axKids(w, 'AXScrollArea')) {
+    for (const t of axKids(sa, 'AXTextArea')) { const d = String(axStr(t, 'AXDescription') || ''); if (/메시지 입력/.test(d)) return { el: t, desc: d }; }
+  }
+  return null;
+}
+// 입력칸 글(줄바꿈은 \n으로). 못 읽었으면 null — 빈 칸('')과 다르다. 못 읽은 칸을 빈 칸으로 보면 사용자가 치던 글을 덮어쓴다.
+function boxText(el) { const v = axStr(el, 'AXValue'); return v === null ? null : v.replace(/\r\n?/g, '\n'); }
+// 못 읽으면 오류를 던진다(부른 쪽의 AX_ERROR 갈래로 간다).
+function mustText(el) { const v = boxText(el); if (v === null) throw new Error('입력칸 값을 못 읽음'); return v; }
+// 대화 표(창의 첫 스크롤 영역 안 표)와 그 스크롤 영역·세로 막대. 없으면 null.
+function chatTable(w) {
+  const area = axKids(w, 'AXScrollArea')[0];
+  const table = area && axKids(area, 'AXTable')[0];
+  return table ? { area, table, bar: axKids(area, 'AXScrollBar')[0] || null } : null;
+}
+// 표·목록을 한 번 훑어 줄마다 칸들 [{cell, els: [{el, role, value, desc}]}]을 읽는다. 말풍선·시각·단추를 한 번에 다 얻는다.
+function tableCells(table) {
+  return axArr(table, 'AXRows').map((row) => axKids(row).map((cell) => ({ cell, els: axKids(cell).map((el) => {
+    const [role, value, desc] = axMany(el, ['AXRole', 'AXValue', 'AXDescription']);
+    return { el, role, value, desc };
+  }) })));
+}
+// 돋보기로 여는 검색 칸(본창의 방 검색, 채팅 창의 대화 내 검색). 없으면 null.
+// 이 칸은 접근성 「설명」이 비어 있고 종류가 검색 칸(AXSearchField, 종류 이름 「텍스트 필드 검색」)이다 — 2026-12-09 실측.
+// 예전 System Events의 description은 설명이 없으면 종류 이름을 돌려줘서 「검색」이 든 설명으로 찾을 수 있었다.
+function searchFieldOf(w) {
+  return axKids(w, 'AXTextField').find((f) => {
+    const [sub, kind, desc] = axMany(f, ['AXSubrole', 'AXRoleDescription', 'AXDescription']);
+    return sub === 'AXSearchField' || /검색/.test(String(kind || '') + String(desc || ''));
+  }) || null;
+}
+function sheetsOf(w) { return axKids(w, 'AXSheet'); }
+// 창의 닫기 단추를 누른다. 시트가 떠 있으면(무언가 하는 중) 닫지 않는다.
+function closeWindow(w) {
+  if (sheetsOf(w).length) return false;
+  const btn = axEl(w, 'AXCloseButton');
+  return !!btn && axPress(btn) === 0;
+}
+
+// 사용자가 이 카톡을 쓰는 중에 초점을 빌려 쓰는 동안(부른 쪽이 KAKAO_FRONT_T0에 시작 시각을 준다) 사용자가 키나 마우스를 눌렀는가.
+// 시트·메뉴·답장 칸은 키를 받는다 — 눌렀으면 그 단계를 누르지 않고 닫는다. 카톡 PID로 보낸 키는 이 시계에 안 잡힌다(2026-12-08 실측).
+function userActed() {
+  const t0 = Number(envGet('KAKAO_FRONT_T0') || 0);
+  if (!t0) return false;
+  const since = Date.now() / 1000 - t0;
+  return $.CGEventSourceSecondsSinceLastEventType(0, 10) < since || $.CGEventSourceSecondsSinceLastEventType(0, 1) < since;
+}

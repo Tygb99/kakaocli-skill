@@ -36,27 +36,16 @@
 // 대상 앱: 환경변수 KAKAO_BUNDLE_ID(기본 com.kakao.KakaoTalkMac), KAKAO_PID(있으면 그 PID 하나만, 번들 ID가 다르면 멈춤).
 // 출력: 한 줄 JSON.
 ObjC.import('Foundation');
-ObjC.import('CoreGraphics');
-
-function envGet(k) {
-  const v = $.NSProcessInfo.processInfo.environment.objectForKey(k);
-  return v.isNil() ? '' : ObjC.unwrap(v);
-}
-
-function kakaoProcess(se) {
-  const bundle = envGet('KAKAO_BUNDLE_ID') || 'com.kakao.KakaoTalkMac';
-  const pid = Number(envGet('KAKAO_PID') || 0);
-  if (pid) {
-    const ps = se.processes.whose({ unixId: pid })();
-    if (!ps.length) return { err: 'NO_APP', pid };
-    const b = ps[0].bundleIdentifier();
-    if (b !== bundle) return { err: 'WRONG_APP', pid, bundle: b, want: bundle };
-    return { p: ps[0] };
-  }
-  const ps = se.processes.whose({ bundleIdentifier: bundle })();
-  if (!ps.length) return { err: 'NO_APP', bundle };
-  if (ps.length > 1) return { err: 'APP_COUNT', bundle, n: ps.length };
-  return { p: ps[0] };
+// 접근성 도우미(kakao-ax.js)를 이 파일 옆에서 읽어 들인다. 다른 곳에 두었으면 환경변수 KAKAO_AX_LIB.
+// 읽어 들이는 데 약 0.05초가 들어, 인자만 보고 끝나는 경우에는 읽지 않게 run이 화면을 다루기 직전에 부른다.
+function loadAx() {
+  if (typeof kakaoProcess === 'function') return;
+  const env = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_AX_LIB');
+  const self = ObjC.deepUnwrap($.NSProcessInfo.processInfo.arguments).find((a) => /kakao-[a-z]+-ui\.js$/.test(a)) || '';
+  const path = env.isNil() ? self.replace(/[^/]*$/, 'kakao-ax.js') : ObjC.unwrap(env);
+  const src = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
+  if (src.isNil()) throw new Error('kakao-ax.js를 못 읽음: ' + path);
+  (0, eval)(ObjC.unwrap(src));
 }
 
 // 화면에 보이는 창을 앞에서 뒤 순서로(모든 층). 50×50보다 작은 것과 거의 투명한 덮개는 뺀다.
@@ -68,10 +57,6 @@ function stack() {
 
 function overlap(a, b) {
   return Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
-}
-
-function frontPid(se) {
-  try { return se.processes.whose({ frontmost: true })()[0].unixId(); } catch (e) { return -1; }
 }
 
 // 사용자가 보던 창 = 대상 앱이 아닌 맨 위 보통 창(층 0) — 맨 앞 앱이 무엇이든 같다(보통 창이 없는 노치 앱·덮개 앱이 앞이어도
@@ -88,92 +73,65 @@ function covering(pid) { return coveringIn(stack(), pid); }
 // 마지막 키 누름 뒤 지난 초(0 = 로그인 세션 전체, 10 = 키 누름). 키 내용은 읽지 않는다.
 function quietSeconds() { return $.CGEventSourceSecondsSinceLastEventType(0, 10); }
 
-function setVisible(p, on) {
-  p.visible = on;
-  for (let i = 0; i < 25 && p.visible() !== on; i++) delay(0.02);
-  return p.visible() === on;
-}
-
-function lower(p) {
-  setVisible(p, false);
-  return setVisible(p, true);
+function lower(pid) {
+  setVisible(pid, false);
+  return setVisible(pid, true);
 }
 
 // 카톡 창이 보던 창 위에 겹쳐 있으면 내린다(머리말 duck). 끝 단계 이름을 돌려주고 out에 covered·lowered·hidden을 적는다.
-function uncover(se, p, canLower, out) {
-  const pid = p.unixId();
-  const front = frontPid(se);
-  if (front === pid) return 'APP_IS_FRONT';
+function uncover(pid, canLower, out) {
+  if (appIsFront(pid)) return 'APP_IS_FRONT';
   out.covered = covering(pid);
   if (!out.covered) return 'CLEAR';
   if (canLower) {
-    out.lowered = lower(p);
+    out.lowered = lower(pid);
     delay(0.15);
     if (!covering(pid)) return 'LOWERED';
   }
-  out.hidden = setVisible(p, false);
+  out.hidden = setVisible(pid, false);
   return out.hidden ? 'HIDDEN_COVERED' : 'STILL_COVERED';
 }
 
-function ident(w) { try { return w.attributes.byName('AXIdentifier').value() || ''; } catch (e) { return ''; } }
-// 초점 요소의 역할·설명을 접근성 C 호출로 직접 읽는다. System Events로 AXFocusedUIElement를 읽으면 참조를 만들려고 창들을 앞에서부터 훑어
-// 사람이 쓰는 계정에서 수십 초 걸렸다(kakao-open-ui.js focusedEl과 같음, 2026-12-08 실측 47.5초).
-ObjC.import('ApplicationServices');
-function focusedEl(pid) {
-  const get = (el, attr) => { const r = Ref(); return $.AXUIElementCopyAttributeValue(el, $(attr), r) === 0 ? r[0] : null; };
-  const str = (el, attr) => { const v = get(el, attr); if (!v) return null; try { return ObjC.unwrap(ObjC.castRefToObject(v)); } catch (e) { return null; } };
-  const v = get($.AXUIElementCreateApplication(pid), 'AXFocusedUIElement');
-  if (!v) return null;
-  const el = ObjC.castRefToObject(v);
-  return { role: str(el, 'AXRole'), desc: String(str(el, 'AXDescription') || '') };
-}
-function mainWindow(p) { try { return p.windows().find((w) => ident(w) === 'Main Window') || null; } catch (e) { return null; } }
-function minimized(w) { try { return w.attributes.byName('AXMinimized').value() === true; } catch (e) { return false; } }
-function chatWindows(p, title) {
-  const nfc = (s) => String(s).normalize('NFC');
-  try { return p.windows().filter((w) => { try { return nfc(w.name()) === nfc(title) && ident(w) !== 'Main Window'; } catch (e) { return false; } }); } catch (e) { return []; }
-}
+function minimized(w) { return axVal(w, 'AXMinimized') === true; }
+function chatWindows(p, title) { return windowsTitled(p, title).filter((w) => winIdent(w) !== 'Main Window'); }
 const norm = (x) => String(x || '').replace(/\r\n?/g, '\n').trim();
-// 채팅 창 대화 표에서 마지막 글자 말풍선의 글(사진·입장 안내처럼 글칸이 없는 줄은 건너뛴다)
-// 그 창의 대화에 이 글과 똑같은 글자 글 말풍선이 있는가(입장 안내·날짜 줄이 끼어도 되게 마지막 줄만 보지 않는다)
-function hasText(w, want) {
-  try {
-    const rows = w.scrollAreas[0].tables[0].rows.uiElements.textAreas.value();
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const flat = [].concat.apply([], rows[i] || []);
-      for (const v of flat) if (v && norm(v) === want) return true;
-    }
-  } catch (e) {}
-  return false;
+
+// 채팅 창 대화 표를 한 번 훑어 줄마다 {areas: 말풍선 글, texts: 글자칸(이름·시각), btns: 단추 설명}으로. 표가 없으면 [].
+function chatRows(w) {
+  const ct = chatTable(w);
+  if (!ct) return [];
+  return tableCells(ct.table).map((cells) => {
+    const els = [].concat.apply([], cells.map((c) => c.els));
+    return { areas: els.filter((e) => e.role === 'AXTextArea').map((e) => e.value), texts: els.filter((e) => e.role === 'AXStaticText').map((e) => e.value),
+      btns: els.filter((e) => e.role === 'AXButton').map((e) => e.desc) };
+  });
 }
+// 그 창의 대화에 이 글과 똑같은 글자 글 말풍선이 있는가(입장 안내·날짜 줄이 끼어도 되게 마지막 줄만 보지 않는다)
+function hasText(rows, want) { return rows.some((r) => r.areas.some((v) => v && norm(v) === want)); }
 // 창에 보이는, 방을 가를 수 있는 표시(2026-12-08 실측 — 카톡 26.10). DB 값은 kakao_engine.room_marks가 같은 꼴로 만든다.
 //   kind: 머리글 단추 — 「페이스톡」(보통 1:1) normal, 「댓글」(오픈채팅·오픈프로필 1:1) open, 「채팅방 서랍」(나와의 채팅) self, 없으면 null.
 //   members: 「대화상대 N명」 단추. names: 프로필 단추가 있는 말풍선 줄의 보낸 사람 이름.
-//   times: 날짜 줄(「2026년 12월 8일 화요일」)과 그 아래 말풍선 시각(「오후 8:37」, 「, 안읽음 1」은 뀝)을 붙인 것 — 날짜 줄을 아직 못 본 줄은 뺀다.
-function readMarks(w) {
+//   times: 날짜 줄(「2026년 12월 8일 화요일」)과 그 아래 말풍선 시각(「오후 8:37」, 「, 안읽음 1」은 뺀다)을 붙인 것 — 날짜 줄을 아직 못 본 줄은 뺀다.
+// head: 머리글 단추들 {descs, titles}, rows: chatRows가 준 줄들.
+function marksFrom(head, rows) {
   const r = { kind: null, members: null, names: [], times: [] };
-  let descs = [], titles = [];
-  try { descs = w.buttons.description(); } catch (e) {}
-  try { titles = w.buttons.title(); } catch (e) {}
-  if (descs.indexOf('페이스톡') >= 0) r.kind = 'normal';
-  else if (descs.indexOf('댓글') >= 0) r.kind = 'open';
-  else if (descs.indexOf('채팅방 서랍') >= 0) r.kind = 'self';
-  for (const t of titles) { const m = /^대화상대 (\d+)명$/.exec(t || ''); if (m) r.members = Number(m[1]); }
-  try {
-    const rows = w.scrollAreas[0].tables[0].rows;
-    const st = rows.uiElements.staticTexts.value();
-    const bd = rows.uiElements.buttons.description();
-    let day = '';
-    for (let i = 0; i < st.length; i++) {
-      const texts = [].concat.apply([], st[i] || []), btns = [].concat.apply([], bd[i] || []);
-      const dm = btns.map((b) => /^\d{4}년 \d{1,2}월 \d{1,2}일/.exec(b || '')).find(Boolean);
-      if (dm) { day = dm[0]; continue; }
-      const tm = texts.map((s) => /^(오전|오후) \d{1,2}:\d{2}/.exec(s || '')).find(Boolean);
-      if (tm && day) r.times.push(day + ' ' + tm[0]);
-      if (btns.indexOf('프로필') >= 0) { const n = texts.find((s) => s && !/^(오전|오후) \d/.test(s)); if (n) r.names.push(String(n).normalize('NFC')); }
-    }
-  } catch (e) {}
+  if (head.descs.indexOf('페이스톡') >= 0) r.kind = 'normal';
+  else if (head.descs.indexOf('댓글') >= 0) r.kind = 'open';
+  else if (head.descs.indexOf('채팅방 서랍') >= 0) r.kind = 'self';
+  for (const t of head.titles) { const m = /^대화상대 (\d+)명$/.exec(t || ''); if (m) r.members = Number(m[1]); }
+  let day = '';
+  for (const row of rows) {
+    const dm = row.btns.map((b) => /^\d{4}년 \d{1,2}월 \d{1,2}일/.exec(b || '')).find(Boolean);
+    if (dm) { day = dm[0]; continue; }
+    const tm = row.texts.map((s) => /^(오전|오후) \d{1,2}:\d{2}/.exec(s || '')).find(Boolean);
+    if (tm && day) r.times.push(day + ' ' + tm[0]);
+    if (row.btns.indexOf('프로필') >= 0) { const n = row.texts.find((s) => s && !/^(오전|오후) \d/.test(s)); if (n) r.names.push(String(n).normalize('NFC')); }
+  }
   return r;
+}
+function readMarks(w, rows) {
+  const head = axKids(w, 'AXButton').map((b) => axMany(b, ['AXDescription', 'AXTitle']));
+  return marksFrom({ descs: head.map((h) => h[0]), titles: head.map((h) => h[1]) }, rows);
 }
 
 // 창에서 읽은 것(read: {text, kind, members, names, times})이 이 방(spec.room)의 창이고 제목이 같은 다른 방(spec.twins) 어느 것의 창도 아닌가.
@@ -200,44 +158,32 @@ function judge(read, spec) {
   return why;
 }
 
-function closeWindow(w) {
-  let busy = false;
-  try { busy = w.sheets.length > 0; } catch (e) {}
-  if (busy) return false;
-  const btn = w.buttons().find((b) => { try { return b.subrole() === 'AXCloseButton'; } catch (e) { return false; } });
-  if (!btn) return false;
-  btn.actions.byName('AXPress').perform();
-  return true;
-}
-
 function run(argv) {
   const [mode, a1, a2, a3, a4, a5] = argv;
-  const se = Application('System Events');
   const out = { ok: false, step: '' };
   const done = (o) => JSON.stringify(Object.assign(out, o));
   let p;
   try {
-    const k = kakaoProcess(se);
+    loadAx();
+    const k = kakaoProcess();
     if (k.err) return done(Object.assign({ step: k.err }, k));
     p = k.p;
   } catch (e) { return done({ step: 'AX_ERROR', err: String(e).slice(0, 200) }); }
   try {
-    const pid = p.unixId();
+    const pid = p.pid;
     if (mode === 'ready') {
-      let names = [];
-      try { names = p.windows.name(); } catch (e) { return done({ step: 'NO_WINDOW' }); }
-      if (!names.length) return done({ step: 'NO_WINDOW' });
+      const wins = axList(p.app, 'AXWindows');
+      if (!wins || !wins.length) return done({ step: 'NO_WINDOW' });
       const main = mainWindow(p);
       if (!main) return done({ step: 'NO_MAIN' });
-      let hasList = false;
-      try { hasList = main.scrollAreas.length > 0 && main.scrollAreas[0].uiElements.length > 0; } catch (e) {}
+      const area = axKids(main, 'AXScrollArea')[0];
+      const hasList = !!area && axKids(area).length > 0;
       return done({ ok: hasList, step: hasList ? 'READY' : 'NO_LIST' });
     }
     if (mode === 'prep') {
-      const front = frontPid(se);
       const main = mainWindow(p);
-      out.front = front === pid;
-      out.hidden = !p.visible();
+      out.front = appIsFront(pid);
+      out.hidden = appHidden(pid);
       out.mainMin = !!main && minimized(main);
       const wins = a1 ? chatWindows(p, a1) : [];
       out.open = wins.length > 0;
@@ -247,8 +193,9 @@ function run(argv) {
         const want = norm(spec.text);
         const match = [];
         for (const w of wins) {
-          const hit = want && hasText(w, want);
-          const why = judge(Object.assign({ text: hit }, hit || !spec.room ? { names: [], times: [] } : readMarks(w)), spec);
+          const rows = chatRows(w);
+          const hit = !!want && hasText(rows, want);
+          const why = judge(Object.assign({ text: hit }, hit || !spec.room ? { names: [], times: [] } : readMarks(w, rows)), spec);
           if (why) { match.push(w); out.why = why; }
         }
         out.match = match.length;
@@ -264,21 +211,22 @@ function run(argv) {
       out.quiet = Math.round(quietSeconds() * 10) / 10;
       if (out.front && a1) {
         // 사용자가 이 카톡을 쓰는 중이다 — 지금 초점이 있는 창이 보내려는 방의 창인지 알려 준다(그 방이면 부른 쪽이 기다린다)
-        try { out.focusIsTarget = String(p.attributes.byName('AXFocusedWindow').value().name()).normalize('NFC') === String(a1).normalize('NFC'); } catch (e) { out.focusIsTarget = null; }
-        try {
-          const fw = p.attributes.byName('AXFocusedWindow').value();
-          const fe = focusedEl(p.unixId());
-          out.focusWin = { title: String(fw.name()), frame: fw.position().concat(fw.size()).map(Math.round), main: ident(fw) === 'Main Window' };
+        const fw = focusedWindow(p);
+        out.focusIsTarget = fw ? nfc(winTitle(fw)) === nfc(a1) : null;
+        const frame = fw && axFrame(fw);
+        if (frame) {
+          const fe = focusedEl(p);
+          out.focusWin = { title: winTitle(fw), frame, main: winIdent(fw) === 'Main Window' };
           if (fe) { out.focusWin.role = fe.role; out.focusWin.desc = fe.desc; }
-        } catch (e) {}
+        }
       }
       return done({ ok: true, step: 'READY' });
     }
     if (mode === 'show') {
-      if (!p.visible()) out.shown = setVisible(p, true);
+      if (appHidden(pid)) out.shown = setVisible(pid, true);
       const main = mainWindow(p);
       if (main && minimized(main)) {
-        main.attributes.byName('AXMinimized').value = false;
+        axSet(main, 'AXMinimized', false);
         for (let i = 0; i < 20 && minimized(main); i++) delay(0.05);
         out.mainUnmin = !minimized(main);
       }
@@ -290,7 +238,7 @@ function run(argv) {
       return done({ ok: true, step: 'CLOSED_ALL', closed: n });
     }
     if (mode === 'duck') {
-      const step = uncover(se, p, a1 === '1', out);
+      const step = uncover(pid, a1 === '1', out);
       return done({ ok: step !== 'STILL_COVERED', step });
     }
     if (mode === 'finish') {
@@ -298,19 +246,18 @@ function run(argv) {
         for (const w of chatWindows(p, a1)) { if (closeWindow(w)) { out.closed = (out.closed || 0) + 1; delay(0.25); } }
       }
       if (a4 === '1') {
-        for (const w of p.windows()) {
-          let isList = false;
-          try { isList = w.name() === '' && w.scrollAreas[0].tables.length > 0; } catch (e) {}
+        for (const w of appWindows(p)) {
+          const isList = winTitle(w) === '' && !!chatTable(w);
           if (isList && closeWindow(w)) { out.listClosed = (out.listClosed || 0) + 1; delay(0.25); }
         }
       }
       if (a3 === '1') {
         // 그사이 사용자가 이 카톡을 앞으로 꺼내 쓰고 있으면 숨기지 않는다
-        if (frontPid(se) === pid) return done({ ok: true, step: 'APP_IS_FRONT' });
-        out.rehidden = setVisible(p, false);
+        if (appIsFront(pid)) return done({ ok: true, step: 'APP_IS_FRONT' });
+        out.rehidden = setVisible(pid, false);
         return done({ ok: true, step: 'REHIDDEN' });
       }
-      const step = uncover(se, p, a5 === '1', out);
+      const step = uncover(pid, a5 === '1', out);
       return done({ ok: step !== 'STILL_COVERED', step });
     }
     return done({ step: 'BAD_MODE' });
