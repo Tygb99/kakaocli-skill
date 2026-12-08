@@ -13,46 +13,27 @@
 // 칩 뒤에는 카톡이 빈칸 하나를 붙인다. 이름을 다 넣으면 글을 AXSelectedText로 이어 붙인다(값을 통째로 바꾸면 칩이 지워진다).
 // 실패하면 입력칸을 비우고(처음에 비어 있던 칸이라 남은 것은 이 스크립트가 넣은 것) 멈춘다.
 // 다른 앱을 활성화하지 않는다(예전 판은 끝날 때 쓰던 앱의 frontmost를 다시 켰다 — 카톡이 앞으로 오지 않으므로 필요 없고, 창 순서를 바꾼다).
+// 사용자가 이 카톡을 쓰는 중에 빌려 쓰는 동안에는 키·전송 전마다 사용자가 키나 마우스를 눌렀는지 본다(kakao-ax.js userActed) —
+// 멘션은 대상 창을 주 창으로 두는데, 카톡이 맨 앞 앱이면 그 창이 키를 받아 치던 글이 우리 글에 섞일 수 있다.
 // 출력: 한 줄 JSON {ok, step, value?, returned, ...}. returned는 실제로 보낸 Return 수 — 0이 아닌데 실패했으면
 // 글이 새어 나갔을 수 있으니 DB에서 내 새 글을 확인한다(kakao-send.py가 LEAKED로 알린다). 전송 성공 판정은 DB attachment.mentions.
 ObjC.import('Foundation');
 ObjC.import('CoreGraphics');
+// 접근성 도우미(kakao-ax.js)를 이 파일 옆에서 읽어 들인다. 다른 곳에 두었으면 환경변수 KAKAO_AX_LIB.
+(function () {
+  const env = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_AX_LIB');
+  const self = ObjC.deepUnwrap($.NSProcessInfo.processInfo.arguments).find((a) => /kakao-[a-z]+-ui\.js$/.test(a)) || '';
+  const path = env.isNil() ? self.replace(/[^/]*$/, 'kakao-ax.js') : ObjC.unwrap(env);
+  const src = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
+  if (src.isNil()) throw new Error('kakao-ax.js를 못 읽음: ' + path);
+  (0, eval)(ObjC.unwrap(src));
+})();
 
 const CHIP = '\uFFFC';
-
-// 사용자가 이 카톡을 쓰는 중에 빌려 쓰는 동안(부른 쪽이 KAKAO_FRONT_T0에 시작 시각을 준다) 사용자가 키나 마우스를 눌렀는가.
-// 멘션은 대상 창을 주 창으로 두는데, 카톡이 맨 앞 앱이면 그 창이 키를 받는다 — 치던 글이 우리 글에 섞일 수 있어 키·전송 전마다 본다.
-// 이 스크립트가 PID로 보낸 키는 이 시계에 안 잡힌다(2026-12-08 실측).
-function userActed() {
-  const v = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_FRONT_T0');
-  const t0 = v.isNil() ? 0 : Number(ObjC.unwrap(v));
-  if (!t0) return false;
-  const since = Date.now() / 1000 - t0;
-  return $.CGEventSourceSecondsSinceLastEventType(0, 10) < since || $.CGEventSourceSecondsSinceLastEventType(0, 1) < since;
-}
-
-function kakaoProcess(se) {
-  const env = $.NSProcessInfo.processInfo.environment;
-  const get = (k) => { const v = env.objectForKey(k); return v.isNil() ? '' : ObjC.unwrap(v); };
-  const bundle = get('KAKAO_BUNDLE_ID') || 'com.kakao.KakaoTalkMac';
-  const pid = Number(get('KAKAO_PID') || 0);
-  if (pid) {
-    const ps = se.processes.whose({ unixId: pid })();
-    if (!ps.length) return { err: 'NO_APP', pid };
-    const b = ps[0].bundleIdentifier();
-    if (b !== bundle) return { err: 'WRONG_APP', pid, bundle: b, want: bundle };
-    return { p: ps[0] };
-  }
-  const ps = se.processes.whose({ bundleIdentifier: bundle })();
-  if (!ps.length) return { err: 'NO_APP', bundle };
-  if (ps.length > 1) return { err: 'APP_COUNT', bundle, n: ps.length };
-  return { p: ps[0] };
-}
 
 function run(argv) {
   const [title, file, mode] = argv;
   const names = argv.slice(3);
-  const se = Application('System Events');
   const out = { ok: false, step: '', names, returned: 0 };
   const done = (o) => JSON.stringify(Object.assign(out, o));
   if (mode !== 'set' && mode !== 'send') return done({ step: 'BAD_MODE' });
@@ -62,70 +43,69 @@ function run(argv) {
 
   let p;
   try {
-    const k = kakaoProcess(se);
+    const k = kakaoProcess();
     if (k.err) return done(Object.assign({ step: k.err }, k));
     p = k.p;
   } catch (e) { return done({ step: 'AX_ERROR', err: String(e).slice(0, 200) }); }
-  const w = (() => { try { return p.windows().find((x) => { try { return x.name() === title; } catch (e) { return false; } }); } catch (e) { return null; } })();
+  const w = appWindows(p).find((x) => winTitle(x) === title) || null;
   if (!w) return done({ step: 'WINDOW_NOT_OPEN', title });
-  let box = null;
-  for (const sa of w.scrollAreas()) for (const t of sa.textAreas()) { try { if (/메시지 입력/.test(t.description())) box = t; } catch (e) {} }
-  if (!box) return done({ step: 'NO_INPUT_BOX' });
-  const val = () => String(box.value() || '').replace(/\r\n?/g, '\n');
-  if (val().length) return done({ step: 'BOX_NOT_EMPTY', head: val().slice(0, 40) });
+  const found = chatBox(w);
+  if (!found) return done({ step: 'NO_INPUT_BOX' });
+  const box = found.el;
+  const first = boxText(box);
+  if (first === null) return done({ step: 'AX_ERROR', err: '입력칸 값을 못 읽음' });
+  if (first.length) return done({ step: 'BOX_NOT_EMPTY', head: first.slice(0, 40) });
+  const val = () => mustText(box);
 
   // 고르기 창: 표가 든 스크롤 영역 중 첫 번째(대화 기록)를 뺀 것
   const picker = () => {
-    try {
-      const sas = w.scrollAreas();
-      for (let i = 1; i < sas.length; i++) { try { if (sas[i].tables().length) return sas[i].tables()[0]; } catch (e) {} }
-    } catch (e) {}
+    for (const sa of axKids(w, 'AXScrollArea').slice(1)) { const tb = axKids(sa, 'AXTable')[0]; if (tb) return tb; }
     return null;
   };
-  const rowName = (r) => { try { const st = r.uiElements()[0].staticTexts(); return st.length ? String(st[0].value()) : ''; } catch (e) { return ''; } };
+  const rowName = (r) => { const cell = axKids(r)[0]; const st = cell ? axKids(cell, 'AXStaticText')[0] : null; return st ? String(axStr(st, 'AXValue')) : ''; };
   const chips = () => val().split(CHIP).length - 1;
-  const pid = p.unixId();
   const key = (code, shift) => {
     for (const down of [true, false]) {
       const ev = $.CGEventCreateKeyboardEvent($(), code, down);
       if (shift) $.CGEventSetFlags(ev, $.kCGEventFlagMaskShift);
-      $.CGEventPostToPid(pid, ev);
+      $.CGEventPostToPid(p.pid, ev);
     }
   };
 
-  const fail = (o) => { try { box.value = ''; } catch (e) {} out.cleared = (() => { try { return val() === ''; } catch (e) { return null; } })(); return done(o); };
+  const fail = (o) => { axSet(box, 'AXValue', ''); const left = boxText(box); out.cleared = left === null ? null : left === ''; return done(o); };
 
-  const isMain = () => { try { return w.attributes.byName('AXMain').value() === true; } catch (e) { return false; } };
   // 이미 주 창이면 AXMain을 다시 넣지 않는다 — 뒤에 있는 앱에서 또 넣으면 그 창이 앞 앱 창 위로 올라올 수 있다(SKILL.md §8-6)
   const makeMain = () => {
-    if (isMain()) return true;
-    try { w.attributes.byName('AXMain').value = true; } catch (e) {}
-    for (let i = 0; i < 8 && !isMain(); i++) delay(0.15);
-    return isMain();
+    if (isMainWin(w)) return true;
+    axSet(w, 'AXMain', true);
+    for (let i = 0; i < 8 && !isMainWin(w); i++) delay(0.15);
+    return isMainWin(w);
   };
+  const namedRows = (rows, name) => { const hits = []; for (let j = 0; j < rows.length; j++) if (rowName(rows[j]) === name) hits.push(j); return hits; };
 
   try {
-    box.focused = true; delay(0.3);
+    axSet(box, 'AXFocused', true); delay(0.3);
     for (let k = 0; k < names.length; k++) {
       const name = names[k];
       if (!makeMain()) return fail({ step: 'WINDOW_NOT_MAIN', name, k });
-      box.focused = true; delay(0.2);
+      axSet(box, 'AXFocused', true); delay(0.2);
       const before = chips();
       if (userActed()) return fail({ step: 'USER_ACTED', at: 'at-key', name, k });
       key(19, true);  // 키 코드 19 = 숫자 2, Shift와 함께 = @
       let tb = null;
       for (let i = 0; i < 20 && !tb; i++) { delay(0.15); tb = picker(); }
       if (!tb) return fail({ step: 'PICKER_NOT_SHOWN', name, k });
-      box.attributes.byName('AXSelectedText').value = name;
+      axSet(box, 'AXSelectedText', name);
       // 사람이 많은 방은 거르는 데 시간이 걸린다 — 이름이 똑같은 줄이 생기고 목록 크기가 멈출 때까지 최대 약 3초
       let hits = [], rows = [], last = -1;
       for (let i = 0; i < 15; i++) {
         delay(0.2);
         tb = picker();
         if (!tb) break;
-        try { rows = tb.rows(); } catch (e) { rows = []; hits = []; last = -1; continue; }
-        hits = [];
-        for (let j = 0; j < rows.length; j++) if (rowName(rows[j]) === name) hits.push(j);
+        const read = axList(tb, 'AXRows');
+        if (!read) { rows = []; hits = []; last = -1; continue; }
+        rows = read;
+        hits = namedRows(rows, name);
         if (hits.length && rows.length === last) break;
         last = rows.length;
       }
@@ -133,22 +113,17 @@ function run(argv) {
       if (hits.length !== 1) {
         return fail({ step: hits.length ? 'MENTION_AMBIGUOUS' : 'MENTION_NOT_FOUND', name, k, same: hits.length, rows: rows.length });
       }
-      try { rows[hits[0]].attributes.byName('AXSelected').value = true; } catch (e) {}
+      axSet(rows[hits[0]], 'AXSelected', true);
       delay(0.25);
-      let selected = false;
-      try { selected = rows[hits[0]].attributes.byName('AXSelected').value(); } catch (e) {}
-      if (!selected) return fail({ step: 'ROW_NOT_SELECTED', name, k });
+      if (axVal(rows[hits[0]], 'AXSelected') !== true) return fail({ step: 'ROW_NOT_SELECTED', name, k });
       // 고르기 창 없이 Return이면 글이 그대로 나간다
       const tb2 = picker();
       if (!tb2) return fail({ step: 'PICKER_CLOSED_BEFORE_RETURN', name, k });
-      let rows2 = [];
-      try { rows2 = tb2.rows(); } catch (e) { return fail({ step: 'ROWS_UNREADABLE_BEFORE_RETURN', name, k }); }
-      const same = [];
-      for (let j = 0; j < rows2.length; j++) if (rowName(rows2[j]) === name) same.push(j);
+      const rows2 = axList(tb2, 'AXRows');
+      if (!rows2) return fail({ step: 'ROWS_UNREADABLE_BEFORE_RETURN', name, k });
+      const same = namedRows(rows2, name);
       if (same.length !== 1) return fail({ step: 'ROW_CHANGED_BEFORE_RETURN', name, k, same: same.length, rows: rows2.length });
-      let stillSelected = false;
-      try { stillSelected = rows2[same[0]].attributes.byName('AXSelected').value(); } catch (e) {}
-      if (!stillSelected) return fail({ step: 'ROW_NOT_SELECTED_BEFORE_RETURN', name, k });
+      if (axVal(rows2[same[0]], 'AXSelected') !== true) return fail({ step: 'ROW_NOT_SELECTED_BEFORE_RETURN', name, k });
       if (val().indexOf(name) < 0) return fail({ step: 'BOX_CHANGED_BEFORE_RETURN', name, k });
       if (userActed()) return fail({ step: 'USER_ACTED', at: 'return', name, k });
       out.returned += 1;
@@ -158,7 +133,7 @@ function run(argv) {
       if (!ok) return fail({ step: 'CHIP_NOT_MADE', name, k });
     }
     if (msg.length) {
-      box.attributes.byName('AXSelectedText').value = msg;
+      axSet(box, 'AXSelectedText', msg);
       delay(0.4);
     }
     const v = val();
@@ -166,12 +141,13 @@ function run(argv) {
     out.chips = chips();
     if (out.chips !== names.length || !v.endsWith(msg.replace(/\r\n?/g, '\n'))) return fail({ step: 'VALUE_MISMATCH' });
     if (mode === 'set') return done({ ok: true, step: 'SET_ONLY' });
-    const btns = w.buttons.whose({ name: '전송' })();
-    if (!btns.length) return fail({ step: 'NO_SEND_BUTTON' });
+    const sendBtn = buttonNamed(w, '전송');
+    if (!sendBtn) return fail({ step: 'NO_SEND_BUTTON' });
     if (userActed()) return fail({ step: 'USER_ACTED', at: 'send' });
-    try { btns[0].actions.byName('AXPress').perform(); } catch (e) { /* 카톡은 AXPress에 오류를 내도 실제로 보낸다 — DB로 확인 */ }
+    axPress(sendBtn); // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
     delay(1);
-    try { out.boxAfter = val().length; } catch (e) {}
+    const after = boxText(box);
+    if (after !== null) out.boxAfter = after.length;
     return done({ ok: true, step: 'PRESSED' });
   } catch (e) {
     return fail({ step: 'AX_ERROR', err: String(e).slice(0, 200) });
