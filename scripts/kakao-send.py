@@ -210,7 +210,8 @@ def open_window(a: argparse.Namespace) -> dict[str, object]:
                 return res
         else:
             low_gate(a, '채팅 창 열기')
-        # 같은 이름 줄이 여럿인데 고를 말이 없으면 차례(nth)로 고른다 — 화면 스크립트가 짐작한 줄에서부터 넓혀 가며 같은 이름 줄 n개를 다 찾을 때까지 읽는다
+        # 같은 이름 줄이 여럿인데 고를 말이 없으면 차례(nth)로 고른다 — 그때 화면 스크립트는 같은 이름 줄이 정확히 n개인지 세려고 목록을 끝까지 읽는다
+        # (near는 읽는 차례의 출발점일 뿐이다)
         res = osa('kakao-open-ui.js', a.window, 'open', hint, a.via, side, near, a.nth, timeout=240)
         if res.get('step') == 'AMBIGUOUS' and not hint and a.kind == 'self':
             hint = 'badge me'

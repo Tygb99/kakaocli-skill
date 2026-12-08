@@ -18,9 +18,10 @@
 //         (kakao-send.py가 DB의 마지막 글 시각 순서로 정해 넘긴다).
 // 줄 찾기: 목록을 처음부터 다 읽지 않는다. 느린 것은 카톡이 화면 밖 줄을 처음 만들어 내주는 쪽이라 줄 하나에 약 14ms다
 //   (2026-12-09 실측: 661줄을 다 읽으면 9.0초, 예전 System Events 길은 약 80초). 그래서 출발점 — near(DB 짐작)와 지난번에 적어 둔 그 방의 줄 번호 —
-//   에서 위아래로 한 줄씩 넓혀 가며 읽고, 찾을 만큼 찾으면 멈춘다: hint까지 맞는 줄이 나오면 그 줄 하나, nth가 있으면 같은 이름 줄 n개,
-//   near만 있으면 1개(DB로는 이름이 하나뿐이다 — 찾은 줄 위아래 2줄에 같은 이름이 또 있는지만 더 본다), 목록을 끝까지 읽어 적어 둔 적이 있으면
-//   그때 그 이름이던 줄 수, 아무것도 없으면 끝까지 읽는다. hint는 같은 이름 줄이 여럿일 때 고르는 데만 쓴다 — hint가 안 맞아도 그 이름 줄이
+//   에서 위아래로 한 줄씩 넓혀 가며 읽고, 찾을 만큼 찾으면 멈춘다: hint까지 맞는 줄이 나오면 그 줄 하나,
+//   near만 있으면 1개(DB로는 이름이 하나뿐이다 — 찾은 줄 위아래 2줄에 같은 이름이 또 있는지만 더 본다). nth로 고를 때와 출발점이
+//   없을 때는 끝까지 읽는다 — 같은 이름 줄을 다 세어야 「정확히 n개」인지, 하나뿐인지 안다(n개를 찾은 데서 멈추면 DB가 세지 않은
+//   같은 이름 줄이 더 있을 때 엉뚱한 줄을 고른다. 적어 둔 기록은 낡을 수 있어 개수의 근거로 쓰지 않고 출발점으로만 쓴다). hint는 같은 이름 줄이 여럿일 때 고르는 데만 쓴다 — hint가 안 맞아도 그 이름 줄이
 //   하나뿐이면 그 줄이다. 출발점이 빗나가도 넓혀 가다 보면 결국 다 읽으므로 따로 「다시 다 읽기」가 없다. 읽은 결과는 적어 둔다(환경변수 KAKAO_LIST_CACHE, 없으면 ~/.cache/kakaocli-skill/list-rows.json —
 //   방 이름이 아니라 이름의 지문과 줄 번호만): 찾은 방은 그 줄 번호를, 끝까지 읽었으면 모든 줄을. index는 이것만 미리 해 둔다.
 // 대상 앱: 환경변수 KAKAO_BUNDLE_ID(기본 com.kakao.KakaoTalkMac), KAKAO_PID(있으면 그 PID 하나만, 번들 ID가 다르면 멈춤).
@@ -48,14 +49,16 @@
 ObjC.import('Foundation');
 ObjC.import('CoreGraphics');
 // 접근성 도우미(kakao-ax.js)를 이 파일 옆에서 읽어 들인다. 다른 곳에 두었으면 환경변수 KAKAO_AX_LIB.
-(function () {
+// 읽어 들이는 데 약 0.05초가 들어, 인자만 보고 끝나는 경우에는 읽지 않게 run이 화면을 다루기 직전에 부른다.
+function loadAx() {
+  if (typeof kakaoProcess === 'function') return;
   const env = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_AX_LIB');
   const self = ObjC.deepUnwrap($.NSProcessInfo.processInfo.arguments).find((a) => /kakao-[a-z]+-ui\.js$/.test(a)) || '';
   const path = env.isNil() ? self.replace(/[^/]*$/, 'kakao-ax.js') : ObjC.unwrap(env);
   const src = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
   if (src.isNil()) throw new Error('kakao-ax.js를 못 읽음: ' + path);
   (0, eval)(ObjC.unwrap(src));
-})();
+}
 
 // 본창 목록 줄 이름이 창 제목인지. 카톡 26.10.0부터 줄 첫 글자칸에 방 종류가 붙는다(「오픈채팅, <방 이름>」·「나와의 채팅, <내 이름>」,
 // 2026-11-25 복제본 카톡 26.8.0 → 26.10.0 뒤 실측). 26.8.0까지는 방 이름만 있었다. 확인한 종류 말만 떼고 비교한다.
@@ -97,11 +100,11 @@ function scanOrder(n, seeds) {
 
 // 목록에서 title 줄을 찾는 계산(머리말 「줄 찾기」). 화면을 모르고 줄 이름을 읽는 함수만 받는다 — 가짜 목록으로 시험할 수 있게 떼어 뒀다.
 //   n: 줄 수, nameAt(i): i번째 줄 이름, hintedAt(i): 그 줄이 hint에 맞는가,
-//   o: {title, hint, nth: [k, n] 또는 null, guesses: DB로 짐작한 줄 번호들, cached: 적어 둔 줄 번호들, cachedFull: 그 기록이 목록을 끝까지 읽은 것인가}
+//   o: {title, hint, nth: [k, n] 또는 null, guesses: DB로 짐작한 줄 번호들, cached: 적어 둔 줄 번호들}
 // 돌려주는 값: {hits: 찾은 줄 번호들(위에서부터), read: 읽은 줄 수, seen: 줄 번호 → 읽은 이름, hinted: hint로 정했는가}
 function pickRows(n, nameAt, hintedAt, o) {
   const NEAR_MORE = 2;
-  const want = o.nth ? o.nth[1] : o.guesses.length ? 1 : o.cachedFull && o.cached.length ? o.cached.length : Infinity;
+  const want = o.guesses.length && !o.nth ? 1 : Infinity;
   const byHint = !!o.hint && !o.nth;
   const seen = new Array(n);
   let hits = [];
@@ -140,19 +143,18 @@ function cacheSave(all) {
   $.NSFileManager.defaultManager.createDirectoryAtPathWithIntermediateDirectoriesAttributesError($(path).stringByDeletingLastPathComponent, true, $(), null);
   return $(JSON.stringify(all)).writeToFileAtomicallyEncodingError(path, true, $.NSUTF8StringEncoding, null);
 }
-// 그 쪽 목록에서 이 이름(「오픈채팅, 」 같은 종류 말이 붙은 꼴 포함)으로 적어 둔 줄 번호들 seeds와, 그 기록이 목록을 끝까지 읽은 것인지 full.
+// 그 쪽 목록에서 이 이름(「오픈채팅, 」 같은 종류 말이 붙은 꼴 포함)으로 적어 둔 줄 번호들.
 function cacheSeeds(side, title, bundle) {
-  const rec = (cacheLoad()[bundle] || {})[side] || {};
-  const idx = rec.idx || {};
+  const idx = ((cacheLoad()[bundle] || {})[side] || {}).idx || {};
   const seeds = [];
   for (const name of [title].concat(ROW_KIND.map((k) => k + ', ' + title))) for (const i of idx[nameMark(name)] || []) if (seeds.indexOf(i) < 0) seeds.push(i);
-  return { seeds, full: rec.full === true };
+  return seeds;
 }
 // names: 줄 번호 → 읽은 이름(안 읽은 줄은 undefined). 다 읽었으면(full) 그쪽 기록을 통째로 바꾸고, 아니면 읽은 이름의 줄 번호만 고친다.
 function cacheStore(side, bundle, names, full) {
   const all = cacheLoad();
   const app = all[bundle] || (all[bundle] = {});
-  const rec = full || !app[side] ? (app[side] = { idx: {}, full: !!full }) : app[side];
+  const rec = full || !app[side] ? (app[side] = { idx: {} }) : app[side];
   const touched = {};
   names.forEach((name, i) => {
     if (name === undefined) return;
@@ -287,6 +289,9 @@ function run(argv) {
   const [title, mode, hint, via, side, nearArg, nthArg] = argv;
   const nearRows = /^\d+(,\d+)*$/.test(nearArg || '') ? nearArg.split(',').map(Number) : [];
   const nth = /^\d+\/\d+$/.test(nthArg || '') ? nthArg.split('/').map(Number) : null;
+  if (['find', 'open', 'openlist', 'index', 'focus', 'refocus'].indexOf(mode) < 0) return JSON.stringify({ ok: false, step: 'BAD_MODE', title });
+  if (!title && ['find', 'open', 'openlist'].indexOf(mode) >= 0) return JSON.stringify({ ok: false, step: 'NO_TITLE', title });
+  loadAx();
   const t0 = Date.now();
   const out = { ok: false, step: '', title, front0: frontName(), ms: {} };
   const lap = (k) => { out.ms[k] = Date.now() - t0; }; // 단계별 누적 시간(ms)
@@ -324,8 +329,6 @@ function run(argv) {
     return done({ ok: true, step: 'FOCUS', user: spec });
   }
   // openlist: via 길 안에서만 쓴다 — 본창 줄의 Return까지만 누르고 그 제목의 창을 기다리지 않는다.
-  if (['find', 'open', 'openlist', 'index'].indexOf(mode) < 0) return done({ step: 'BAD_MODE' });
-  if (!title && mode !== 'index') return done({ step: 'NO_TITLE' });
   let phase = 'start';
   try {
     const k = kakaoProcess();
@@ -426,10 +429,9 @@ function run(argv) {
       const n = rows.length;
       if (!n) return null;
       const guesses = seeds.map((g) => Math.min(n - 1, Math.max(0, g)));
-      const noted = cacheSeeds(sideKey, title, p.bundle);
-      const cached = noted.seeds.filter((i) => i < n);
+      const cached = cacheSeeds(sideKey, title, p.bundle).filter((i) => i < n);
       const t1 = Date.now();
-      const r = pickRows(n, (i) => rowName(rows[i]), hinted, { title, hint, nth, guesses, cached, cachedFull: noted.full });
+      const r = pickRows(n, (i) => rowName(rows[i]), hinted, { title, hint, nth, guesses, cached });
       if (r.hinted) out.hint = hint;
       out.near = { guess: guesses, cached: cached.length, read: r.read, hits: r.hits.length, ms: Date.now() - t1 };
       if (r.read === n || r.hits.length) cacheStore(sideKey, p.bundle, r.seen, r.read === n);
