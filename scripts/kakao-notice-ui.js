@@ -13,42 +13,19 @@
 // 창·메뉴 이름(채팅, 공지, 톡게시판)은 한국어 UI에서 확인한 값이다(26.10의 「채팅」 메뉴: 채팅방 서랍·공지·투표·일정·톡보드).
 // 출력: 한 줄 JSON {ok, step, texts: [글자 값…]}
 ObjC.import('Foundation');
+// 접근성 도우미(kakao-ax.js)를 이 파일 옆에서 읽어 들인다. 다른 곳에 두었으면 환경변수 KAKAO_AX_LIB.
+(function () {
+  const env = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_AX_LIB');
+  const self = ObjC.deepUnwrap($.NSProcessInfo.processInfo.arguments).find((a) => /kakao-[a-z]+-ui\.js$/.test(a)) || '';
+  const path = env.isNil() ? self.replace(/[^/]*$/, 'kakao-ax.js') : ObjC.unwrap(env);
+  const src = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
+  if (src.isNil()) throw new Error('kakao-ax.js를 못 읽음: ' + path);
+  (0, eval)(ObjC.unwrap(src));
+})();
 
-function envGet(k) {
-  const v = $.NSProcessInfo.processInfo.environment.objectForKey(k);
-  return v.isNil() ? '' : ObjC.unwrap(v);
-}
-
-function kakaoProcess(se) {
-  const bundle = envGet('KAKAO_BUNDLE_ID') || 'com.kakao.KakaoTalkMac';
-  const pid = Number(envGet('KAKAO_PID') || 0);
-  if (pid) {
-    const ps = se.processes.whose({ unixId: pid })();
-    if (!ps.length) return { err: 'NO_APP', pid };
-    const b = ps[0].bundleIdentifier();
-    if (b !== bundle) return { err: 'WRONG_APP', pid, bundle: b, want: bundle };
-    return { p: ps[0] };
-  }
-  const ps = se.processes.whose({ bundleIdentifier: bundle })();
-  if (!ps.length) return { err: 'NO_APP', bundle };
-  if (ps.length > 1) return { err: 'APP_COUNT', bundle, n: ps.length };
-  return { p: ps[0] };
-}
-
-ObjC.import('ApplicationServices');
 const BOARD_NAMES = ['공지', '톡게시판'];
 // 공지 창 속 웹 화면의 설명: 메뉴로 열면 「공지」, 채팅 창의 공지 띠를 눌러 열면 톡보드 게시글 창이라 「게시글」(2026-12-08)
 const WEB_NAMES = BOARD_NAMES.concat(['게시글']);
-function axGet(el, attr) { const r = Ref(); return $.AXUIElementCopyAttributeValue(el, $(attr), r) === 0 ? r[0] : null; }
-function axArr(el, attr) {
-  const v = axGet(el, attr);
-  if (!v) return [];
-  const a = ObjC.castRefToObject(v);
-  const out = [];
-  for (let k = 0; k < Number(a.count); k++) out.push(a.objectAtIndex(k));
-  return out;
-}
-function axStr(el, attr) { const v = axGet(el, attr); if (!v) return null; try { const u = ObjC.unwrap(ObjC.castRefToObject(v)); return typeof u === 'string' ? u : null; } catch (e) { return null; } }
 function axWeb(el, depth) {
   if (depth < 0) return null;
   for (const k of axArr(el, 'AXChildren')) {
@@ -59,11 +36,9 @@ function axWeb(el, depth) {
   return null;
 }
 
-function closeBoards(pid, title) {
-  const nfc = (s) => String(s).normalize('NFC');
+function closeBoards(p, title) {
   let closed = 0;
-  for (const x of axArr($.AXUIElementCreateApplication(pid), 'AXWindows')) {
-    if (nfc(axStr(x, 'AXTitle') || '') !== nfc(title)) continue;
+  for (const x of windowsTitled(p, title)) {
     const web = axWeb(x, 8);
     if (!web || WEB_NAMES.indexOf(axStr(web, 'AXDescription') || '') < 0) continue;
     const btn = axGet(x, 'AXCloseButton');
@@ -74,36 +49,33 @@ function closeBoards(pid, title) {
 
 function run(argv) {
   const [title, mode] = argv;
-  const se = Application('System Events');
   const out = { ok: false, step: '', texts: [] };
   const done = (o) => JSON.stringify(Object.assign(out, o));
   if (!title) return done({ step: 'NO_TITLE' });
   let p;
   try {
-    const k = kakaoProcess(se);
+    const k = kakaoProcess();
     if (k.err) return done(Object.assign({ step: k.err }, k));
     p = k.p;
   } catch (e) { return done({ step: 'AX_ERROR', err: String(e).slice(0, 200) }); }
   if (mode === '--close') {
-    try { return done({ ok: true, step: 'BOARDS_CLOSED', closed: closeBoards(p.unixId(), title) }); }
+    try { return done({ ok: true, step: 'BOARDS_CLOSED', closed: closeBoards(p, title) }); }
     catch (e) { return done({ step: 'AX_ERROR', err: String(e).slice(0, 200) }); }
   }
   try {
-    const nfc = (s) => String(s).normalize('NFC');
     // 공지·게시글 창도 방 이름과 같은 제목이다 — 같은 제목이 여럿이면 메시지 입력칸(바로 아래 스크롤 영역 안의 글 상자)이 있는 창을 방 창으로 본다
-    const same = p.windows().filter((x) => { try { return nfc(x.name()) === nfc(title); } catch (e) { return false; } });
-    const hasInput = (x) => { try { return x.scrollAreas().some((s) => s.textAreas().length > 0); } catch (e) { return false; } };
+    const same = windowsTitled(p, title);
+    const hasInput = (x) => axKids(x, 'AXScrollArea').some((s) => axKids(s, 'AXTextArea').length > 0);
     const w = same.length > 1 ? (same.find(hasInput) || same[0]) : same[0];
     if (!w) return done({ step: 'WINDOW_NOT_OPEN', title });
-    const isMain = () => { try { return w.attributes.byName('AXMain').value() === true; } catch (e) { return false; } };
+    const isMain = () => isMainWin(w);
     // 이미 주 창이면 AXMain을 다시 넣지 않는다 — 뒤에 있는 앱에서 또 넣으면 그 창이 앞 앱 창 위로 올라올 수 있다(SKILL.md §8-6)
-    if (!isMain()) { try { w.attributes.byName('AXMain').value = true; } catch (e) {} }
+    if (!isMain()) axSet(w, 'AXMain', true);
     for (let i = 0; i < 10 && !isMain(); i++) delay(0.1);
     if (!isMain()) return done({ step: 'WINDOW_NOT_MAIN' });
-    const pid = p.unixId();
     // 공지 창: 26.10에서는 채팅 창과 제목이 같은 따로 뜨는 창이고, 속은 웹 화면(AXWebArea, 설명 「공지」)이다.
-    // System Events로는 웹 화면 속 요소가 안 읽혀(역할이 null) AX C API로 읽는다. 본창에도 웹 화면(광고)이 있어 설명으로 가린다.
-    const appEl = $.AXUIElementCreateApplication(pid);
+    // 본창에도 웹 화면(광고)이 있어 설명으로 가린다.
+    const appEl = p.app;
     const mainRef = axGet(appEl, 'AXMainWindow');
     const chatEl = mainRef ? ObjC.castRefToObject(mainRef) : null;
     const before = axArr(appEl, 'AXWindows');
@@ -124,12 +96,12 @@ function run(argv) {
       // 메뉴 이름은 카톡 판마다 다르다: 26.10은 「채팅 → 공지」(투표·일정·톡보드와 따로), 그 앞 판은 「채팅 → 톡게시판」
       let item = null;
       for (const nm of BOARD_NAMES) {
-        try { const m = p.menuBars[0].menuBarItems.byName('채팅').menus[0].menuItems.byName(nm); m.name(); item = m; out.menu = nm; break; } catch (e) {}
+        const m = menuItem(p, '채팅', nm);
+        if (m) { item = m; out.menu = nm; break; }
       }
-      let enabled = true;
-      if (item) { try { enabled = item.enabled(); } catch (e) {} }
+      const enabled = !!item && axVal(item, 'AXEnabled') !== false;
       if (item && enabled) {
-        item.actions.byName('AXPress').perform();
+        axPress(item);
       } else {
         // 메뉴 막대의 「채팅」 메뉴는 앱이 앞에 없을 때 빠져 있을 수 있다(2026-12-08 두 계정 모두 Apple·앱·편집·창·도움말만).
         // 그때는 채팅 창 위쪽 공지 띠(설명 「chatview banner …」 그림 바로 앞의 누름 단추)를 누른다. 띠가 없으면 멈춘다.
