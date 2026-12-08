@@ -26,7 +26,15 @@
 //     단추의 AXHelp(「채팅 목록 전환」)는 목록을 바꿔도 그대로 남을 때가 있어 쓰지 않는다(2026-11-18 실측).
 //   → 그 줄을 선택하고 Return을 카톡 PID에만 보낸다(rowReturnOpen) → 그 제목의 창이 생겼는지 확인. 각 단계는 한 번만 누른다.
 //     선택·초점 확인이 안 되면 키를 보내지 않고 RETURN_<단계>로 멈춘다.
-// 다른 앱의 창을 올리거나 입력 초점을 복구하는 동작은 하지 않는다.
+// 다른 앱의 창을 올리거나 그 앱의 입력 초점을 복구하는 동작은 하지 않는다.
+// 대상 카톡이 맨 앞 앱이면(사용자가 이 카톡을 쓰는 중) — 줄 선택 → Return은 본창을 주 창으로 만들어야 해서 사용자가 쓰던 창의 초점을 잠깐 가져간다.
+//   그래서 초점을 가져가기 직전에(userGuard) 사용자가 지금 쓰는 창을 읽는다. 부른 쪽이 미리 읽어 넘기지 않는 것은, 키 입력이 멎기를 기다리는 동안
+//   (최대 2분) 사용자가 다른 방 창으로 옮길 수 있어서다 — 옛 창으로 초점을 돌리면 치던 글이 그 방 입력칸으로 간다.
+//   아무것도 건드리지 않고 멈추는 경우(step에 FRONT_<까닭>): 환경변수 KAKAO_FRONT_OPEN=1이 없다(NOT_ALLOWED — 부른 쪽이 「다른 방 창은 열어도 된다」고
+//   정하지 않았다), 사용자가 쓰는 창이 본창(USER_ON_MAIN)·그 방 창(USER_IN_ROOM)·대화 목록 창(USER_ON_LIST)이다, 쓰는 창을 못 읽었다(FOCUS_UNKNOWN),
+//   본창이 채팅 탭이 아니다(MAIN_NOT_CHAT_TAB — 「창 → 채팅」은 본창을 맨 위로 올린다).
+//   끝날 때(열었든 못 열었든) 카톡이 여전히 맨 앞 앱이면 카톡 안에서만 그 창을 다시 주 창으로 올리고, 입력칸이 초점이었으면 그 입력칸에 초점을 돌린 뒤
+//   확인한다(출력 refocus). 그사이 사용자가 다른 앱으로 갔으면 건드리지 않는다(LEFT — 뒤에 있는 카톡 창을 주 창으로 만들면 앞 앱 창 위로 올라올 수 있다).
 // 열면 그 방의 안 읽은 글이 읽음 처리된다(상대 화면의 숫자 1이 사라진다). 남의 1:1 방을 시험으로 열지 않는다.
 // 창·메뉴 이름(카카오톡, 창, 채팅)은 한국어 UI에서 확인한 값이다.
 // 출력: 한 줄 JSON {ok, step, front0, front1, ...}
@@ -72,6 +80,41 @@ function waitFor(fn, tries, step) {
   return null;
 }
 
+function frontPid(se) {
+  try { return se.processes.whose({ frontmost: true })()[0].unixId(); } catch (e) { return -1; }
+}
+
+// 사용자가 쓰는 창(spec)에서 초점을 잠깐 가져가도 되는가. 되면 '', 안 되면 까닭. 본창과 대화 목록 창은 이 스크립트가 줄을 고르고 Return을 넣는 창이라
+// 사용자가 거기서 쓰는 중이면 건드리지 않는다. 그 방 창이면 사용자가 그 방을 쓰는 중이다.
+function frontStop(spec, title, listWin) {
+  const nfc = (s) => String(s).normalize('NFC');
+  if (spec.main) return 'FRONT_USER_ON_MAIN';
+  if (nfc(spec.title) === nfc(title)) return 'FRONT_USER_IN_ROOM';
+  if (listWin && spec.title === '') return 'FRONT_USER_ON_LIST';
+  return '';
+}
+
+// 초점을 가져가기 직전에 읽은, 사용자가 쓰던 창 {title, frame, main, role, desc}. 끝날 때 이 창으로 초점을 돌려놓고 비운다.
+let USER = null;
+
+// 대상 카톡이 맨 앞 앱인지 보고, 맨 앞이면 초점을 가져가도 되는지 정한다. 되면 ''(peek가 아니면 쓰던 창을 USER에 적는다), 안 되면 FRONT_<까닭>.
+function userGuard(se, p, title, listWin, peek) {
+  if (frontPid(se) !== p.unixId()) return '';
+  if (envGet('KAKAO_FRONT_OPEN') !== '1') return 'FRONT_NOT_ALLOWED';
+  let spec = null;
+  try {
+    const fw = p.attributes.byName('AXFocusedWindow').value();
+    const name = fw.name();
+    let id = '';
+    try { id = fw.attributes.byName('AXIdentifier').value() || ''; } catch (e) {}
+    spec = { title: name == null ? '' : String(name), frame: fw.position().concat(fw.size()).map(Math.round), main: id === 'Main Window' };
+    try { const fe = p.attributes.byName('AXFocusedUIElement').value(); spec.role = fe.role(); spec.desc = String(fe.description() || ''); } catch (e) {}
+  } catch (e) { return 'FRONT_FOCUS_UNKNOWN'; }
+  const stop = frontStop(spec, title, listWin);
+  if (!stop && !peek) USER = spec;
+  return stop;
+}
+
 // 본창 목록의 줄을 선택하고 Return을 카톡 PID에만 보내 연다(카톡을 앞으로 띄우지 않는다).
 // PID로 보낸 키는 그 앱의 주 창·초점 요소로 간다. 채팅 창 입력칸에 들어가면 치던 글이 보내질 수 있어, 선택된 줄이 그 방 하나이고
 // 본창이 주 창이며 초점이 본창 목록에 있는 것을 확인한 뒤에만 보낸다. 하나라도 아니면 키를 보내지 않고 그 이유를 돌려준다.
@@ -80,9 +123,14 @@ function rowReturnOpen(se, p, main, list, row, title, winName = '카카오톡') 
   // 선택된 줄 전체(줄을 다 훑어 고르라 수백 줄에 0.4초쯤) — 키를 보내기 직전에 한 번만 본다. 표의 AXSelectedRows는 JXA로 안 읽힌다.
   const picked = () => { try { return list.rows.whose({ selected: true })().map((r) => { try { return nfc(r.uiElements[0].staticTexts[0].value()); } catch (e) { return ''; } }); } catch (e) { return []; } };
   const only = () => { const s = picked(); return s.length === 1 && sameRowName(s[0], title); };
+  // 사용자가 이 카톡을 쓰는 중이면 줄을 고르기 전에 지금 쓰는 창을 읽는다(열면 안 되는 경우면 아무것도 건드리지 않는다)
+  const stop = userGuard(se, p, title, winName === '');
+  if (stop) return { step: stop };
   try { row.selected = true; } catch (e) { return { step: 'NO_SELECT' }; }
   if (!waitFor(() => { try { return row.selected() === true; } catch (e) { return false; } }, 10, 0.1)) return { step: 'SELECT_NOT_CONFIRMED' };
   const isMain = () => { try { return main.attributes.byName('AXMain').value() === true; } catch (e) { return false; } };
+  // 이미 주 창이면 다시 넣지 않는다 — 뒤에 있는 앱의 이미 주 창인 창에 AXMain을 또 넣자 그 창이 앞 앱 창 위까지 올라온 적이
+  // 두 번 있다(2026-12-07, 어떤 때 그러는지는 가리지 못했다 — SKILL.md §8-6). 주 창이 아닌 창을 주 창으로 만들면 앞 앱 창 바로 아래까지만 왔다.
   if (!isMain()) { try { main.attributes.byName('AXMain').value = true; } catch (e) {} }
   try { list.focused = true; } catch (e) {}
   const focused = () => {
@@ -100,6 +148,39 @@ function rowReturnOpen(se, p, main, list, row, title, winName = '카카오톡') 
   const pid = p.unixId();
   for (const down of [true, false]) $.CGEventPostToPid(pid, $.CGEventCreateKeyboardEvent($(), 36, down)); // 36 = Return
   return { step: 'PRESSED' };
+}
+
+// 사용자가 쓰던 카톡 창(userGuard가 읽어 둔 것)으로 초점을 돌려놓는다. 창은 제목과 자리·크기가 모두 같은 것 하나만 고른다.
+// 초점이 떠난 적이 없으면 아무것도 누르지 않는다(KEPT). 사용자가 그사이 다른 앱으로 갔으면 건드리지 않는다(LEFT).
+// {step: KEPT|RESTORED|LEFT|NO_WINDOW|NOT_RESTORED|FIELD_NOT_RESTORED, ms}
+function refocus(se, p, spec) {
+  const t0 = Date.now();
+  const nfc = (s) => String(s).normalize('NFC');
+  const frameOf = (w) => { try { return w.position().concat(w.size()).map(Math.round).join(','); } catch (e) { return ''; } };
+  const same = (w) => { try { return !!w && nfc(w.name()) === nfc(spec.title) && frameOf(w) === spec.frame.join(','); } catch (e) { return false; } };
+  const focusedWin = () => { try { return p.attributes.byName('AXFocusedWindow').value(); } catch (e) { return null; } };
+  const fieldBack = () => {
+    if (spec.role !== 'AXTextArea') return true;
+    try { const fe = p.attributes.byName('AXFocusedUIElement').value(); return fe.role() === spec.role && String(fe.description() || '') === spec.desc; } catch (e) { return false; }
+  };
+  const res = (step) => ({ step, ms: Date.now() - t0 });
+  const front = frontPid(se);
+  if (front > 0 && front !== p.unixId()) return res('LEFT');
+  if (same(focusedWin()) && fieldBack()) return res('KEPT');
+  let w = null;
+  try { w = p.windows().find(same) || null; } catch (e) {}
+  if (!w) return res('NO_WINDOW');
+  try { w.attributes.byName('AXMain').value = true; } catch (e) {}
+  try { w.actions.byName('AXRaise').perform(); } catch (e) {}
+  if (!waitFor(() => same(focusedWin()), 20, 0.05)) return res('NOT_RESTORED');
+  if (!fieldBack()) {
+    try {
+      const box = w.scrollAreas().map((s) => { try { return s.textAreas().find((x) => String(x.description()) === spec.desc); } catch (e) { return null; } }).find((x) => x);
+      if (box) box.focused = true;
+    } catch (e) {}
+    if (!waitFor(fieldBack, 10, 0.05)) return res('FIELD_NOT_RESTORED');
+  }
+  return res('RESTORED');
 }
 
 // 새 창이 생긴 것을 접근성 C 호출로 몇 밀리초 간격으로 알아챈다(System Events로 물으면 한 번에 수십 ms다).
@@ -162,6 +243,11 @@ function run(argv) {
   let restoreList = null; // 목록 쪽을 바꿨으면 처음 쪽으로 되돌리는 함수
   const done = (o) => {
     Object.assign(out, o);
+    if (USER && !out.refocus) {
+      const spec = USER;
+      USER = null;
+      try { out.refocus = refocus(se, kakaoProcess(se).p, spec); } catch (e) { out.refocus = { step: 'AX_ERROR', err: String(e).slice(0, 120) }; }
+    }
     if (restoreList) { const r = restoreList; restoreList = null; try { out.listRestored = r(); } catch (e) { out.listRestored = false; } }
     out.front1 = frontName(se);
     lap('end');
@@ -178,6 +264,9 @@ function run(argv) {
     const names = () => { try { return p.windows.name(); } catch (e) { return []; } };
     const nfc = (s) => String(s).normalize('NFC');
     const count = (t) => names().filter((n) => nfc(n) === nfc(t)).length;
+    // 사용자가 이 카톡을 쓰는 중인데 열면 안 되는 경우는 아무것도 건드리기 전에 멈춘다(초점을 가져가기 직전에 rowReturnOpen이 한 번 더 본다)
+    const early = userGuard(se, p, title, !!via, true);
+    if (early) return done({ step: early });
     const same = count(title);
     if (same > 1) return done({ step: 'AMBIGUOUS_WINDOWS', count: same });
     if (same === 1) return done({ ok: true, step: 'ALREADY_OPEN' });
@@ -188,6 +277,8 @@ function run(argv) {
       if (!ph.length) {
         const sub = JSON.parse(run([via, mode === 'find' ? 'find' : 'openlist', hint || '']));
         out.viaStep = sub.step;
+        // 대화 목록 창을 연 뒤 사용자가 쓰던 창으로 초점을 못 돌렸으면 더 가지 않는다(부른 쪽이 refocus를 보고 멈춘다)
+        if (sub.refocus && ['KEPT', 'RESTORED', 'LEFT'].indexOf(sub.refocus.step) < 0) return done({ step: 'VIA_REFOCUS', refocus: sub.refocus });
         if (mode === 'find') return done({ ok: !!sub.ok, step: sub.ok ? 'FOUND_VIA' : sub.step, viaRow: sub.rowTexts });
         if (!sub.ok) return done({ step: 'VIA_' + sub.step });
         ph = waitFor(() => { const h = profileRows(p, title); return h.length ? h : null; }, 16) || [];
@@ -219,6 +310,7 @@ function run(argv) {
     let main = chatTab();
     out.tabPressed = !main;
     if (!main) {
+      if (frontPid(se) === p.unixId()) return done({ step: 'FRONT_MAIN_NOT_CHAT_TAB' });
       chatItem.actions.byName('AXPress').perform();
       main = waitFor(chatTab, 20);
     }

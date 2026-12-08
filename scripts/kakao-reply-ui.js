@@ -277,16 +277,14 @@ function run(argv) {
     out.moves = moves;
     if (!isMedia && norm(bubble.value()) !== want) return done({ step: 'TARGET_MOVED' });
 
-    // 말풍선 메뉴는 이 채팅 창을 사용자가 보던 창 위로 올린다(조용할 때도 — 2026-11-27·12-07 실측). 메뉴를 쓴 직후 카톡을 숨겼다 바로 보이면
-    // 창이 다시 보던 창 아래로 내려가고 답장 상태는 그대로다. 단 사용자가 방금 키를 눌렀으면(KAKAO_QUIET_GATE초, 기본 15) 내려가지 않으므로
-    // 그때는 숨기지 않고 둔다 — 부른 쪽이 끝난 뒤 조용해지면 내린다. 카톡이 맨 앞 앱이면(사용자가 쓰는 중) 건드리지 않는다.
+    // 말풍선 메뉴는 이 채팅 창을 사용자가 보던 창 위로 올린다(2026-11-27·12-07 실측). 메뉴를 쓴 직후 카톡을 숨겼다 바로 보이면 창이 다시
+    // 보던 창 아래로 내려가고 답장 상태는 그대로다. 단 사용자의 마지막 누름이 화면 키보드 판 위였으면 보이는 순간 다시 위로 와
+    // 깜빡이기만 한다(SKILL.md §8-6) — 그때는 부른 쪽이 KAKAO_NO_LOWER=1을 주고, 여기서는 건드리지 않는다(부른 쪽이 조작이 끝난 뒤
+    // 숨겨 둔다). 카톡이 맨 앞 앱이면(사용자가 쓰는 중) 건드리지 않는다.
     const lower = () => {
       try {
-        const g = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_QUIET_GATE');
-        const gate = g.isNil() ? 15 : Number(ObjC.unwrap(g));
-        ObjC.import('CoreGraphics');
-        out.quietAtMenu = Math.round($.CGEventSourceSecondsSinceLastEventType(0, 10) * 10) / 10;
-        if (p.frontmost() || out.quietAtMenu < gate) return;
+        const no = $.NSProcessInfo.processInfo.environment.objectForKey('KAKAO_NO_LOWER');
+        if (p.frontmost() || (!no.isNil() && ObjC.unwrap(no) === '1')) return;
         p.visible = false;
         for (let i = 0; i < 25 && p.visible(); i++) delay(0.02);
         p.visible = true;

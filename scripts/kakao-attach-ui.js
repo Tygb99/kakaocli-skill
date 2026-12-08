@@ -174,11 +174,33 @@ function run(argv) {
   const btn = w.buttons().find((b) => { try { return String(b.help() || '').indexOf('파일전송') === 0; } catch (e) { return false; } });
   if (!btn) return done({ step: 'NO_FILE_BUTTON' });
 
+  const sheetNow = () => { try { return w.sheets.length ? w.sheets[0] : null; } catch (e) { return null; } };
+  // 포기할 때: 열려 있거나 뒤늦게 뜨는 시트를 「취소」로 닫는다(wait초까지 기다려 본다). 시트를 남기면 그 방의 다음 보내기가 막히고 사용자 화면에 남는다
+  // (2026-12-08 10:50 — 숨겼다 보인 직후 시트가 5초 늦게 떠서, 먼저 포기한 스크립트가 시트를 열어 둔 채 끝났다).
+  // 「취소」가 없는 시트(묶어보내기 안내)는 건드리지 않는다.
+  const cancelLate = (wait) => {
+    for (let i = 0; i < wait / 0.25; i++) {
+      const sh = sheetNow();
+      if (sh) {
+        for (const place of [sh.uiElements[0], sh]) {
+          try { place.buttons.byName('취소').actions.byName('AXPress').perform(); } catch (e) { continue; }
+          delay(0.5);
+          if (!sheetNow()) return 'CANCELLED';
+        }
+        return 'SHEET_LEFT';
+      }
+      delay(0.25);
+    }
+    return 'NO_SHEET';
+  };
+
   let phase = 'panel';
+  let sendPressed = false;
   try {
-    btn.actions.byName('AXPress').perform();
-    const panel = waitFor(() => (w.sheets.length ? w.sheets[0] : null), 80, 0.05);
-    if (!panel) return done({ step: 'NO_OPEN_PANEL' });
+    // 카톡은 AXPress에 오류를 내도 실제로는 누른다 — 눌렸는지는 시트가 뜨는지로 본다. 숨겼다 보인 직후에는 시트가 5초쯤 늦게 떴다
+    try { btn.actions.byName('AXPress').perform(); } catch (e) { out.pressErr = String(e).slice(0, 80); }
+    const panel = waitFor(sheetNow, 240, 0.05);
+    if (!panel) return done({ step: 'NO_OPEN_PANEL', lateSheet: cancelLate(3) });
     const sg = panel.uiElements[0];
     const cancelPanel = () => { try { sg.buttons.byName('취소').actions.byName('AXPress').perform(); } catch (e) {} };
 
@@ -257,6 +279,7 @@ function run(argv) {
       const closed = !w.sheets.length;
       return done({ ok: confirm.indexOf(want) >= 0 && closed, step: confirm.indexOf(want) >= 0 ? 'CHECK_OK' : 'COUNT_MISMATCH', sheetClosed: closed });
     }
+    sendPressed = true;
     try { sheet.buttons.byName(want).actions.byName('AXPress').perform(); } catch (e) { /* 카톡은 AXPress에 오류를 내도 실제로 보낸다 — DB로 확인 */ }
     if (names.length > 1) {
       // 사진 여러 장이면 「묶어보내기」 안내 시트(단추 「확인」 하나)가 뜰 때가 있다 — kakao-clip-ui.js와 같이 「확인」
@@ -275,6 +298,7 @@ function run(argv) {
     delay(0.5);
     return done({ ok: true, step: 'PRESSED', sheetClosed: !w.sheets.length });
   } catch (e) {
-    return done({ step: 'AX_ERROR', phase, err: String(e).slice(0, 200) });
+    // 전송 단추를 누른 뒤에는 시트를 건드리지 않는다(닫히는 중인 확인 시트의 「취소」를 누르면 보낸 것이 취소될 수 있다)
+    return done({ step: 'AX_ERROR', phase, err: String(e).slice(0, 200), lateSheet: sendPressed ? 'SEND_PRESSED' : cancelLate(phase === 'panel' ? 8 : 2) });
   }
 }

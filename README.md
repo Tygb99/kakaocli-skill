@@ -26,7 +26,7 @@ macOS 카카오톡 데스크톱의 로컬 DB를 [kakaocli](https://github.com/si
 - 보낸 뒤 DB 글을 파일과 글자 대조(`CONTENT SAME`), 창 이름이 다른 방이면 `WRONG_ROOM`으로 알림, 실패해도 입력칸에 글을 남기지 않음
 - 붙여 넣은 「@이름」이 아닌 진짜 멘션 칩 만들기. 사람은 사용자 ID로 고르고(`--mention-user`) 같은 닉네임이 또 있으면 화면을 건드리기 전에 멈춤
 - 복제한 카톡 앱 등 다른 대상 앱(`--bundle-id`·`--pid`)
-- 오픈채팅 스레드 답장(`scope=3`, `threadId`) 판정
+- 오픈채팅 댓글(스레드, `scope=3`, `threadId`) 판정
 
 ## 설치
 

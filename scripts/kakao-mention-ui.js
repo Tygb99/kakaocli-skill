@@ -85,6 +85,7 @@ function run(argv) {
   const fail = (o) => { try { box.value = ''; } catch (e) {} out.cleared = (() => { try { return val() === ''; } catch (e) { return null; } })(); return done(o); };
 
   const isMain = () => { try { return w.attributes.byName('AXMain').value() === true; } catch (e) { return false; } };
+  // 이미 주 창이면 AXMain을 다시 넣지 않는다 — 뒤에 있는 앱에서 또 넣으면 그 창이 앞 앱 창 위로 올라올 수 있다(SKILL.md §8-6)
   const makeMain = () => {
     if (isMain()) return true;
     try { w.attributes.byName('AXMain').value = true; } catch (e) {}

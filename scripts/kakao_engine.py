@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""카톡 보내기 엔진의 공용 부분 — 계정 설정(프로필), 대상 앱 찾기·켜기, 한 번에 하나씩(잠금), 같은 글 두 번 막기, 조용할 때 기다리기.
+"""카톡 보내기 엔진의 공용 부분 — 계정 설정(프로필), 대상 앱 찾기·켜기, 한 번에 하나씩(잠금), 같은 글 두 번 막기, 조용할 때 기다리기,
+창을 내도 보던 창 아래에 놓이는 때 보기.
 
 kakao-send.py가 이 모듈을 쓴다. 한 맥에서 카톡 앱을 둘(본 계정·복제한 앱의 다른 계정) 쓰면 프로필로 고른다.
 
@@ -11,7 +12,8 @@ kakao-send.py가 이 모듈을 쓴다. 한 맥에서 카톡 앱을 둘(본 계�
               "state_dir": "~/.cache/kakaocli-skill",        잠금·중복 기록을 둘 곳
               "lock_file": "...", "dedupe_file": "...", "dedupe_prefix": "kakao-<이름>",   따로 정하고 싶을 때만
               "keep_open": false,                            true면 이번에 연 채팅 창을 닫지 않고 열어 둔다(다음부터 창을 새로 열 일이 없다)
-              "agent_only": false}}                          true = 사람이 직접 쓰지 않는 계정. 헷갈리는 창(이름이 같은 방의 창)을 엔진이 닫아도 된다
+              "agent_only": false}}                          true = 사람이 직접 쓰지 않는 계정. 헷갈리는 창(이름이 같은 방의 창)을 엔진이 닫아도 되고,
+                                                             보낸 뒤에는 앱을 숨겨 둔다(창이 사용자 화면에 남지 않게 — 보낼 때만 잠깐 보인다)
 프로필을 안 쓰면(이름 없음) 예전처럼 환경변수 KAKAO_BUNDLE_ID·KAKAO_PID·KAKAO_DB_KEY·KAKAO_DB_PATH·KAKAO_USER_ID·KAKAO_ENV_FILE을 쓴다.
 열쇠는 어디에도 출력하지 않는다.
 """
@@ -34,6 +36,7 @@ from typing import Any, Callable, Iterator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import kakao_click as click  # noqa: E402
 import kakao_db  # noqa: E402
 
 DEFAULT_BUNDLE = 'com.kakao.KakaoTalkMac'
@@ -214,13 +217,32 @@ def quiet_seconds() -> float:
 
 def wait_quiet(gate: float, wait: float) -> tuple[bool, float]:
     """마지막 키 입력 뒤 gate초가 지날 때까지 기다린다(최대 wait초). (조용해졌는가, 기다린 초)를 돌려준다.
-    뒤에 있는 앱이 새 창을 열 때, 사용자가 방금 키를 눌렀으면 그 창이 보던 창 위에 뜬다(kakao-stage-ui.js 머리말의 실측)."""
+    사용자가 대상 카톡을 직접 쓰는 중에 다른 방 창을 열 때만 쓴다 — 열기가 잠깐 초점을 가져가므로 치던 글이 엉뚱한 곳으로
+    가지 않게 한다. 창이 보던 창 위로 가느냐는 키 입력 뒤 시간이 아니라 마지막 누름 자리로 갈린다(raise_risk)."""
     t0 = time.time()
     while quiet_seconds() < gate:
         if time.time() - t0 >= wait:
             return False, time.time() - t0
         time.sleep(0.25)
     return True, time.time() - t0
+
+
+def raise_risk() -> str:
+    """지금 창을 앞으로 내면 보던 창 위로 가는 까닭(OSK_CLICK·OSK_HOVER·UNKNOWN). 아래에 놓이면 ''."""
+    return str(click.raise_risk()['why'])
+
+
+def wait_low(wait: float) -> tuple[str, float]:
+    """창을 내도 보던 창 아래에 놓이는 때(마지막 누름이 보통 창)를 wait초까지 기다린다. (끝까지 남은 까닭 또는 '', 기다린 초).
+    못 기다려도 부른 쪽은 진행한다 — 올라온 창은 조작이 끝나는 즉시 숨긴다(kakao-send.py cover)."""
+    t0 = time.time()
+    while True:
+        why = raise_risk()
+        if not why or time.time() - t0 >= wait:
+            return why, time.time() - t0
+        time.sleep(0.25)
+
+
 
 
 def wait_not_front(pid: int, wait: float) -> bool:
@@ -325,9 +347,11 @@ def room_info(prof: Profile, key: str, me: int, chat_id: int) -> dict[str, Any]:
     via: 내 오픈프로필로 온 1:1이면 본창 목록 줄 이름(내 오픈프로필 이름). 그 줄을 열면 대화 목록 창이 뜨고, 거기서 상대 줄을 한 번 더 연다.
     hint: 본창 목록에 같은 이름 줄이 여럿일 때 고르는 말(나와의 채팅은 배지 「badge me」, via는 마지막 글 앞부분,
           이름이 같은 오픈채팅방은 줄의 미리보기 글(마지막 글 첫 줄 앞 24자), 그것으로 못 가리면 줄의 시각 글자).
-    twin: 창 제목이 같은 방이 또 있다. 열려 있는 그 제목 창이 이 방의 창인지 last_text가 창 안에 있는지로 대조한다.
+    twin: 창 제목이 같은 방이 또 있다. 열려 있는 그 제목 창이 이 방의 창인지 last_text가 창 안에 있는지, 아니면 marks로 대조한다.
     last_text: 이 방의 최근 글자 글 가운데 제목이 같은 다른 방에는 없는 글(다른 방이 없으면 마지막 글자 글).
-    twin_same_last: 그런 글이 최근 20개 안에 없다(창을 가릴 수 없다).
+    marks: 창에 보이는 다른 표시로 가릴 수 있으면 {room: 이 방 표시, twins: [다른 방 표시…], apart: {다른 방: [다른 표시 이름…]}}, 못 가리면 {}(room_marks).
+    twin_same_last: 그런 글도 그런 표시도 없다(창을 가릴 수 없다).
+    always_on_top: 그 방 창에 「항상 위에 유지」가 켜져 있다(창이 다른 앱 창 위에 떠 있다).
     nth: 그때 같은 이름 줄 가운데 위에서 몇 번째인지 「k/n」(0부터). 차례를 못 정하면 ''(twins = 같은 이름 줄 수 — 부른 쪽이 하나씩 열어 마지막 글로 확인한다)."""
     rows = prof.q(key, "SELECT type, coalesce(linkId,0), coalesce(chatName,''), coalesce(directChatMemberUserId,0) "
                        f"FROM NTChatRoom WHERE chatId={int(chat_id)}")
@@ -341,7 +365,7 @@ def room_info(prof: Profile, key: str, me: int, chat_id: int) -> dict[str, Any]:
         return str(r[0][0]) if r else ''
 
     info: dict[str, Any] = {'chat_id': int(chat_id), 'type': typ, 'link_id': link, 'kind': 'group', 'title': chat_name,
-                            'via': '', 'hint': '', 'twin': False, 'nth': '', 'twins': 0, 'last_text': '', 'twin_same_last': False}
+                            'via': '', 'hint': '', 'twin': False, 'nth': '', 'twins': 0, 'last_text': '', 'marks': {}, 'twin_same_last': False}
     if typ == 5:
         info.update(kind='self', title=name_of(me), hint='badge me')
     elif link:
@@ -417,7 +441,18 @@ def room_info(prof: Profile, key: str, me: int, chat_id: int) -> dict[str, Any]:
             if not any(prof.q(key, f"SELECT 1 FROM NTChatMessage WHERE chatId={cid} AND message={_sql_str(text)} LIMIT 1") for cid in twin_ids):
                 info['last_text'] = text
                 break
-        info['twin_same_last'] = bool(twin_ids) and not info['last_text']
+        if twin_ids:
+            # 그런 글이 없거나(글자 글이 없는 방 — 2026-12-08 사람이 쓰는 계정 같은 이름 방 32개 중 7개) 창에 안 보일 때를 위해, 창에 보이는
+            # 다른 표시로도 가린다. 제목이 같은 다른 방마다 다른 표시가 하나라도 있을 때만 쓴다(2026-12-08 사용자 요청)
+            mine, recent = room_marks(prof, key, me, chat_id)
+            others = {cid: room_marks(prof, key, me, cid)[0] for cid in sorted(twin_ids)}
+            apart = {cid: marks_apart(recent, o) for cid, o in others.items()}
+            if all(apart.values()):
+                info['marks'] = {'room': mine, 'twins': list(others.values()), 'apart': {str(c): v for c, v in apart.items()}}
+        info['twin_same_last'] = bool(twin_ids) and not info['last_text'] and not info['marks']
+    # 「항상 위에 유지」(채팅 창 ⌘T) — 카톡이 방마다 chat.window.alwaysontop:<chatId>에 적는다(끄면 값 0). 켜진 방 창은 다른 앱 창 위(층 3)에 떠 있다
+    aot = prof.q(key, f"SELECT boolValue FROM NTSetting WHERE key='chat.window.alwaysontop:{int(chat_id)}'")
+    info['always_on_top'] = bool(aot and int(aot[0][0] or 0))
     return info
 
 
@@ -432,6 +467,54 @@ def list_time_text(ts: int) -> str:
     if not ts or (lt.tm_year, lt.tm_yday) != (now.tm_year, now.tm_yday):
         return ''
     return f"{'오전' if lt.tm_hour < 12 else '오후'} {lt.tm_hour % 12 or 12}:{lt.tm_min:02d}"
+
+
+MARK_RECENT = 30   # 방금 연 창에도 늘 들어 있는 최근 글 수(창 대화 표는 최근 50~60줄을 담는다 — 2026-12-08 실측 53~63줄)
+
+
+def bubble_time_text(ts: int) -> str:
+    """채팅 창 말풍선 옆 시각을 그 위 날짜 줄과 붙인 글자(「2026년 12월 8일 오후 8:37」) — kakao-stage-ui.js readMarks와 같은 꼴."""
+    lt = time.localtime(ts)
+    return f"{lt.tm_year}년 {lt.tm_mon}월 {lt.tm_mday}일 {'오전' if lt.tm_hour < 12 else '오후'} {lt.tm_hour % 12 or 12}:{lt.tm_min:02d}"
+
+
+def room_marks(prof: Profile, key: str, me: int, chat_id: int, limit: int = 1000) -> tuple[dict[str, Any], dict[str, Any]]:
+    """채팅 창에 보이는, 방을 가를 수 있는 표시의 DB 값을 (최근 limit개 글 기준, 최근 MARK_RECENT개 글 기준) 두 벌로 돌려준다.
+    kind: 머리글 단추로 아는 방 종류 — open(오픈채팅: 「댓글」 단추), self(나와의 채팅: 「채팅방 서랍」), normal(그 밖 — 1:1은 「페이스톡」).
+    members: 머리글 「대화상대 N명」(activeMembersCount, 나와의 채팅은 None). names: 말풍선 위 보낸 사람 이름(나를 뺀 글쓴이의 이름들).
+    times: 말풍선 옆 시각과 그 위 날짜 줄(bubble_time_text). 2026-12-08 실측: 에이전트 계정 열린 창 4개의 시각 128개가 모두 DB 값과 같았다."""
+    r = prof.q(key, f"SELECT type, coalesce(linkId,0), coalesce(activeMembersCount,0) FROM NTChatRoom WHERE chatId={int(chat_id)}")
+    typ, link, members = (int(r[0][0]), int(r[0][1]), int(r[0][2])) if r else (0, 0, 0)
+    kind = 'self' if typ == 5 else 'open' if link else 'normal'
+    msgs = prof.q(key, f"SELECT authorId, sentAt FROM NTChatMessage WHERE chatId={int(chat_id)} AND logId<9223372036854775807 "
+                       f"ORDER BY logId DESC LIMIT {int(limit)}")
+    variants: dict[int, set[str]] = {}
+    ids = {int(a) for a, _ in msgs if int(a) != me}
+    if ids:
+        for uid, *names in prof.q(key, "SELECT userId, coalesce(nickName,''), coalesce(friendNickName,''), coalesce(displayName,'') "
+                                       f"FROM NTUser WHERE userId IN ({','.join(map(str, sorted(ids)))})"):
+            variants.setdefault(int(uid), set()).update(nfc(n) for n in names if n)
+
+    def pack(rows: list[list[Any]]) -> dict[str, Any]:
+        authors = {int(a) for a, _ in rows if int(a) != me}
+        return {'kind': kind, 'members': members if kind != 'self' and members > 0 else None,
+                'names': sorted({n for a in authors for n in variants.get(a, ())}),
+                'times': sorted({bubble_time_text(int(s)) for _, s in rows if s})}
+    return pack(msgs), pack(msgs[:MARK_RECENT])
+
+
+def marks_apart(mine_recent: dict[str, Any], other: dict[str, Any]) -> list[str]:
+    """이 방 창에 보일 표시(최근 글 기준)가 제목이 같은 다른 방(전체 기준)과 다른 것들 — 비면 창 표시로는 못 가린다."""
+    hit = []
+    if mine_recent['kind'] != other['kind']:
+        hit.append('kind')
+    if mine_recent['members'] and other['members'] and mine_recent['members'] != other['members']:
+        hit.append('members')
+    if set(mine_recent['names']) - set(other['names']):
+        hit.append('names')
+    if set(mine_recent['times']) - set(other['times']):
+        hit.append('times')
+    return hit
 
 
 def find_rooms(prof: Profile, key: str, me: int, word: str, limit: int = 20) -> list[dict[str, Any]]:
