@@ -80,7 +80,7 @@
 끝 줄: SENT_OK <KST> | REPLY_OK logId=… to=… | DRYRUN_OK | OPEN_OK … | NOTICE_OK … | FOUND <n> | PREVIEW_ONLY | SEND_DUPLICATE … | BLOCKED_<까닭> | FAIL <단계>
 종료 코드: 0 성공, 1 실패, 2 미리보기, 3 같은 글 또 보내기 막음, 4 보내기 검사(send_guard)가 막음.
 모듈로: run([...인자]) → 종료 코드, 낸 줄은 OUT.  send(chat_id, text, ...) → (성공 여부, 줄 목록).
-권한: 손쉬운 사용(System Events), 전체 디스크 접근(DB 확인).
+권한: 손쉬운 사용(이 파일을 띄우는 터미널·프로그램 — 화면 스크립트가 접근성으로 카톡에 직접 묻는다, 없으면 NO_AX_PERMISSION), 전체 디스크 접근(DB 확인).
 """
 from __future__ import annotations
 
@@ -157,7 +157,7 @@ def ui(title: str, path: str, mode: str) -> dict[str, object]:
 def list_place(a: argparse.Namespace) -> tuple[str, str, bool]:
     """--chat-id 방이 본창 목록 어느 쪽(오픈채팅 = linkId > 0)의 몇 번째 줄쉼인지, 그리고 묶음 줄 안의 방인지. 모르면 ''.
 
-    kakao-open-ui.js가 목록을 다 읽지 않고 그 줄 근처만 읽게 하는 힌트다(다 읽으면 655줄에 약 80초).
+    kakao-open-ui.js가 목록을 다 읽지 않고 그 줄에서부터 넓혀 가며 읽게 하는 출발점이다(다 읽으면 661줄에 약 9초 — 2026-12-09 실측).
     본창 목록 순서(2026-11-18 앱 목록과 DB 대조): 묶음 줄(조용한 채팅방 type 10000, 댓글 모아보기 10001) → 상단 고정 방(pin >= 0,
     큰 값 먼저) → 나머지는 NTChatRoom.lastUpdatedAt 내림차순. 「안 읽은 방 먼저」 정렬이면 안 읽은 글이 있는 방이
     그 안에서 먼저 온다. 이 정렬 설정 값은 DB 설정 표(NTSetting)에 없어, 두 경우의 줄 번호를 둘 다 넘긴다(예: '14,0').
@@ -193,10 +193,10 @@ def list_place(a: argparse.Namespace) -> tuple[str, str, bool]:
 
 
 def open_window(a: argparse.Namespace) -> dict[str, object]:
-    # 줄 번호 짐작이 빗나가면 목록을 다 읽는다 — 655줄에 한 번 약 80초라(2026-11-18 실측) 쪽 바꾸기·스크롤까지 더해 90초를 넘길 수 있다.
+    # 줄 번호 짐작이 크게 빗나가면 목록을 거의 다 읽는다 — 661줄에 약 9초(2026-12-09 실측, 예전 System Events 길은 약 80초였다).
     side, near, in_folder = list_place(a)
     if in_folder and not a.via:
-        # 묶음 줄(조용한 채팅방) 안의 방은 본창 목록에 줄이 없다 — 목록을 다 읽어도(약 80초) 못 찾는다.
+        # 묶음 줄(조용한 채팅방) 안의 방은 본창 목록에 줄이 없다 — 목록을 다 읽어도 못 찾는다.
         # 내 오픈프로필로 온 1:1(via)도 묶음 안이지만, 프로필 줄 → 대화 목록 창을 거쳐 연다.
         return {'ok': False, 'step': 'ROOM_IN_FOLDER'}
     hint = a.open_hint or a.room_hint
@@ -210,8 +210,8 @@ def open_window(a: argparse.Namespace) -> dict[str, object]:
                 return res
         else:
             low_gate(a, '채팅 창 열기')
-        # 같은 이름 줄이 여럿인데 고를 말이 없으면 차례(nth)로 고른다 — 근처만 읽으면 줄을 하나만 찾아 차례가 무시되므로 이름을 모두 읽게 한다
-        res = osa('kakao-open-ui.js', a.window, 'open', hint, a.via, side, near if hint or a.twins < 2 else '', a.nth, timeout=240)
+        # 같은 이름 줄이 여럿인데 고를 말이 없으면 차례(nth)로 고른다 — 화면 스크립트가 짐작한 줄에서부터 넓혀 가며 같은 이름 줄 n개를 다 찾을 때까지 읽는다
+        res = osa('kakao-open-ui.js', a.window, 'open', hint, a.via, side, near, a.nth, timeout=240)
         if res.get('step') == 'AMBIGUOUS' and not hint and a.kind == 'self':
             hint = 'badge me'
             continue
