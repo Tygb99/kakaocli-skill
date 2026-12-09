@@ -93,9 +93,12 @@ function run(argv) {
       if (!makeMain()) return fail({ step: 'WINDOW_NOT_MAIN', name, k });
       axSet(box, 'AXFocused', true); delay(0.2);
       const before = chips();
-      if (userActed()) return fail({ step: 'USER_ACTED', at: 'at-key', name, k });
       const qAt = waitImeQuiet();
       if (!qAt.ok) return fail({ step: 'IME_BUSY', at: 'at-key', why: qAt.why, name, k });
+      // 조합 기다림 뒤에 본다 — 기다리는 동안 사용자가 카톡에 치거나 창을 옮겨도 키를 보내지 않는다
+      if (userActed()) return fail({ step: 'USER_ACTED', at: 'at-key', name, k });
+      if (!isMainWin(w)) return fail({ step: 'WINDOW_NOT_MAIN', at: 'at-key', name, k });
+      if (chips() !== before) return fail({ step: 'BOX_CHANGED_BEFORE_KEY', name, k });
       key(19, true);  // 키 코드 19 = 숫자 2, Shift와 함께 = @
       let tb = null;
       for (let i = 0; i < 20 && !tb; i++) { delay(0.15); tb = picker(); }
@@ -121,6 +124,9 @@ function run(argv) {
       axSet(rows[hits[0]], 'AXSelected', true);
       delay(0.25);
       if (axVal(rows[hits[0]], 'AXSelected') !== true) return fail({ step: 'ROW_NOT_SELECTED', name, k });
+      // 조합 기다림은 아래 확인들 앞에서 한다 — 기다리는 동안 고르기 창·입력칸이 바뀔 수 있다
+      const qRet = waitImeQuiet();
+      if (!qRet.ok) return fail({ step: 'IME_BUSY', at: 'return', why: qRet.why, name, k });
       // 고르기 창 없이 Return이면 글이 그대로 나간다
       const tb2 = picker();
       if (!tb2) return fail({ step: 'PICKER_CLOSED_BEFORE_RETURN', name, k });
@@ -131,8 +137,6 @@ function run(argv) {
       if (axVal(rows2[same[0]], 'AXSelected') !== true) return fail({ step: 'ROW_NOT_SELECTED_BEFORE_RETURN', name, k });
       if (val().indexOf(name) < 0) return fail({ step: 'BOX_CHANGED_BEFORE_RETURN', name, k });
       if (userActed()) return fail({ step: 'USER_ACTED', at: 'return', name, k });
-      const qRet = waitImeQuiet();
-      if (!qRet.ok) return fail({ step: 'IME_BUSY', at: 'return', why: qRet.why, name, k });
       out.returned += 1;
       key(36, false);  // 키 코드 36 = Return
       let ok = false;
@@ -152,9 +156,11 @@ function run(argv) {
     if (!sendBtn) return fail({ step: 'NO_SEND_BUTTON' });
     if (userActed()) return fail({ step: 'USER_ACTED', at: 'send' });
     // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
-    const press = pressWhenEnabled(sendBtn, 3, true);
+    const recheck = () => (userActed() ? 'USER_ACTED' : val() !== v || chips() !== names.length ? 'BOX_CHANGED_BEFORE_SEND' : '');
+    const press = pressWhenEnabled(sendBtn, 3, true, recheck);
     out.waitMs = press.waitMs;
     if (press.ime) out.imeWaitMs = press.ime.waitMs;
+    if (!press.pressed && press.recheck) return fail({ step: press.recheck, at: 'send' });
     if (!press.pressed && press.ime) return fail({ step: 'IME_BUSY', at: 'send', why: press.ime.why });
     if (!press.pressed) return fail({ step: 'SEND_BUTTON_OFF' });
     delay(1);

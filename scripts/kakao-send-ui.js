@@ -108,7 +108,9 @@ function run(argv) {
     // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
     // 사용자가 다른 앱에서 글자를 조합하는 중이면 누르지 않는다(kakao-ax.js waitImeQuiet). 못 기다렸으면 넣은 글은 칸에 둔다 —
     // 부른 쪽이 다시 부르면 남은 같은 글(leftover)을 그대로 보내고, 그만두면 clear로 비운다
-    const press = pressWhenEnabled(btn, 3, true);
+    // 기다리는 동안 칸의 글이 바뀌었으면(사람이 친 글이 섞였을 수 있다) 누르지도 지우지도 않는다
+    const press = pressWhenEnabled(btn, 3, true, () => (boxText(f.box) === norm(msg) ? '' : 'BOX_CHANGED_BEFORE_SEND'));
+    if (!press.pressed && press.recheck) return JSON.stringify({ ok: false, step: press.recheck });
     if (!press.pressed && press.ime) return JSON.stringify({ ok: false, step: 'IME_BUSY', why: press.ime.why, imeWaitMs: press.ime.waitMs });
     if (!press.pressed) return JSON.stringify({ ok: false, step: 'SEND_BUTTON_OFF', waitMs: press.waitMs, boxLen: wipe(f.box) });
     delay(0.5);
