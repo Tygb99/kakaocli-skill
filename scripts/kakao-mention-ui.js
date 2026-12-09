@@ -94,6 +94,8 @@ function run(argv) {
       axSet(box, 'AXFocused', true); delay(0.2);
       const before = chips();
       if (userActed()) return fail({ step: 'USER_ACTED', at: 'at-key', name, k });
+      const qAt = waitImeQuiet();
+      if (!qAt.ok) return fail({ step: 'IME_BUSY', at: 'at-key', why: qAt.why, name, k });
       key(19, true);  // 키 코드 19 = 숫자 2, Shift와 함께 = @
       let tb = null;
       for (let i = 0; i < 20 && !tb; i++) { delay(0.15); tb = picker(); }
@@ -129,6 +131,8 @@ function run(argv) {
       if (axVal(rows2[same[0]], 'AXSelected') !== true) return fail({ step: 'ROW_NOT_SELECTED_BEFORE_RETURN', name, k });
       if (val().indexOf(name) < 0) return fail({ step: 'BOX_CHANGED_BEFORE_RETURN', name, k });
       if (userActed()) return fail({ step: 'USER_ACTED', at: 'return', name, k });
+      const qRet = waitImeQuiet();
+      if (!qRet.ok) return fail({ step: 'IME_BUSY', at: 'return', why: qRet.why, name, k });
       out.returned += 1;
       key(36, false);  // 키 코드 36 = Return
       let ok = false;
@@ -148,8 +152,10 @@ function run(argv) {
     if (!sendBtn) return fail({ step: 'NO_SEND_BUTTON' });
     if (userActed()) return fail({ step: 'USER_ACTED', at: 'send' });
     // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
-    const press = pressWhenEnabled(sendBtn, 3);
+    const press = pressWhenEnabled(sendBtn, 3, true);
     out.waitMs = press.waitMs;
+    if (press.ime) out.imeWaitMs = press.ime.waitMs;
+    if (!press.pressed && press.ime) return fail({ step: 'IME_BUSY', at: 'send', why: press.ime.why });
     if (!press.pressed) return fail({ step: 'SEND_BUTTON_OFF' });
     delay(1);
     const after = boxText(box);

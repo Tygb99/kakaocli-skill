@@ -106,11 +106,14 @@ function run(argv) {
     const btn = buttonNamed(f.w, '전송');
     if (!btn) return JSON.stringify({ ok: false, step: 'NO_SEND_BUTTON' });
     // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
-    const press = pressWhenEnabled(btn, 3);
+    // 사용자가 다른 앱에서 글자를 조합하는 중이면 누르지 않는다(kakao-ax.js waitImeQuiet). 못 기다렸으면 넣은 글은 칸에 둔다 —
+    // 부른 쪽이 다시 부르면 남은 같은 글(leftover)을 그대로 보내고, 그만두면 clear로 비운다
+    const press = pressWhenEnabled(btn, 3, true);
+    if (!press.pressed && press.ime) return JSON.stringify({ ok: false, step: 'IME_BUSY', why: press.ime.why, imeWaitMs: press.ime.waitMs });
     if (!press.pressed) return JSON.stringify({ ok: false, step: 'SEND_BUTTON_OFF', waitMs: press.waitMs, boxLen: wipe(f.box) });
     delay(0.5);
     const after = boxText(f.box);
-    return JSON.stringify({ ok: true, step: 'PRESSED', boxAfter: after === null ? -1 : after.length, waitMs: press.waitMs, leftover });
+    return JSON.stringify({ ok: true, step: 'PRESSED', boxAfter: after === null ? -1 : after.length, waitMs: press.waitMs, imeWaitMs: press.ime.waitMs, leftover });
   } catch (e) {
     return JSON.stringify({ ok: false, step: 'AX_ERROR', phase, err: String(e) });
   }
