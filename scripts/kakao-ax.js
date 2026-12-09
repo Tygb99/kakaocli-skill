@@ -69,13 +69,17 @@ function axPress(el) { return axDo(el, 'AXPress'); }
 // 켜짐을 못 읽는 단추는 바로 누른다. sec초 안에 안 켜지면 누르지 않는다. {pressed, code, waitMs}.
 // ime: 글을 보내는 「전송」이면 true — 켜진 뒤 사용자가 조합 중이 아닐 때까지 기다렸다 곧바로 누른다(waitImeQuiet). 못 기다렸으면
 // 누르지 않고 {pressed: false, ime: {ok: false, why, waitMs}}.
-function pressWhenEnabled(btn, sec, ime) {
+// recheck: 기다리는 동안 바뀔 수 있는 것(사용자가 카톡에 손을 대었나, 답장 상태, 입력칸 글)을 누르기 바로 앞에서 다시 본다 —
+// 문제가 있으면 그 단계 이름을 돌려주고 {pressed: false, recheck: <이름>}. 조합 기다림은 최대 수십 초라 그 앞에서 한 확인은 낡는다.
+function pressWhenEnabled(btn, sec, ime, recheck) {
   const t0 = Date.now();
   const on = waitFor(() => axVal(btn, 'AXEnabled') !== false, Math.ceil(sec / 0.05), 0.05);
   const waitMs = Date.now() - t0;
   if (!on) return { pressed: false, waitMs };
   const q = ime ? waitImeQuiet() : null;
   if (q && !q.ok) return { pressed: false, waitMs, ime: q };
+  const bad = recheck ? recheck() : '';
+  if (bad) return { pressed: false, waitMs, ime: q, recheck: bad };
   return { pressed: true, code: axPress(btn), waitMs, ime: q };
 }
 
