@@ -64,6 +64,15 @@ function axSet(el, attr, v) {
 }
 function axDo(el, action) { return $.AXUIElementPerformAction(el, $(action)); }
 function axPress(el) { return axDo(el, 'AXPress'); }
+// 「전송」처럼 글이 있어야 켜지는 단추를 켜진 뒤에 누른다. 카톡은 입력칸 값이 바뀐 뒤 단추를 조금 늦게 켜고(2026-12-09 실측: 값을 넣고
+// 0.1초 뒤 꺼져 있다가 약 0.05초 뒤 켜짐), 꺼진 단추를 누르면 오류 없이 아무 일도 안 일어난다 — 예전 System Events 길은 호출이 느려 우연히 피했다.
+// 켜짐을 못 읽는 단추는 바로 누른다. sec초 안에 안 켜지면 누르지 않는다. {pressed, code, waitMs}.
+function pressWhenEnabled(btn, sec) {
+  const t0 = Date.now();
+  const on = waitFor(() => axVal(btn, 'AXEnabled') !== false, Math.ceil(sec / 0.05), 0.05);
+  const waitMs = Date.now() - t0;
+  return on ? { pressed: true, code: axPress(btn), waitMs } : { pressed: false, waitMs };
+}
 // 이 프로세스의 접근성 호출이 대답을 기다리는 시간(초). 카톡이 멈춰도 스크립트가 끝없이 기다리지 않게 머리에서 한 번 건다.
 function axTimeout(sec) { return $.AXUIElementSetMessagingTimeout($.AXUIElementCreateSystemWide(), sec); }
 

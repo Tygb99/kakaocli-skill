@@ -147,7 +147,10 @@ function run(argv) {
     const sendBtn = buttonNamed(w, '전송');
     if (!sendBtn) return fail({ step: 'NO_SEND_BUTTON' });
     if (userActed()) return fail({ step: 'USER_ACTED', at: 'send' });
-    axPress(sendBtn); // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
+    // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
+    const press = pressWhenEnabled(sendBtn, 3);
+    out.waitMs = press.waitMs;
+    if (!press.pressed) return fail({ step: 'SEND_BUTTON_OFF' });
     delay(1);
     const after = boxText(box);
     if (after !== null) out.boxAfter = after.length;

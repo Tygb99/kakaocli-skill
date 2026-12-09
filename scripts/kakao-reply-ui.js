@@ -338,7 +338,10 @@ function run(argv) {
     // 답장 상태가 풀렸으면 보통 글로 나간다
     if (!header()) return failClose({ step: 'REPLY_CLOSED_BEFORE_SEND' });
     if (userActed()) return failClose({ step: 'USER_ACTED', at: 'send' });
-    axPress(sendBtn); // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
+    // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
+    const press = pressWhenEnabled(sendBtn, 3);
+    out.waitMs = press.waitMs;
+    if (!press.pressed) return failClose({ step: 'SEND_BUTTON_OFF' });
     delay(1);
     const b2 = box();
     const after = b2 ? boxText(b2.el) : null;

@@ -77,10 +77,15 @@ function run(argv) {
       const left = wipe(f.box);
       return JSON.stringify({ ok: left === 0, step: 'CLEARED', had: cur.length, boxLen: left });
     }
-    if (cur.length) return JSON.stringify({ ok: false, step: 'BOX_NOT_EMPTY', head: cur.slice(0, 40) });
+    // 보내다 만 같은 글(누른 전송이 안 먹어 칸에 남은 것)은 다시 넣지 않고 그대로 보낸다. 글자까지 같지 않은 글은 사용자가 치던 것일 수 있어 멈춘다.
+    // set(연습 실행)은 끝에 칸을 비우므로 남은 글을 쓰지 않는다 — 남은 글을 지우면 다시 보낼 길이 없어진다.
+    const leftover = mode === 'send' && cur.length > 0 && cur === norm(msg);
+    if (cur.length && !leftover) return JSON.stringify({ ok: false, step: 'BOX_NOT_EMPTY', head: cur.slice(0, 40) });
     phase = 'set';
-    axSet(f.box, 'AXValue', msg);
-    if (fault === 'partial') { delay(0.3); axSet(f.box, 'AXValue', msg.slice(0, 14)); }
+    if (!leftover) {
+      axSet(f.box, 'AXValue', msg);
+      if (fault === 'partial') { delay(0.3); axSet(f.box, 'AXValue', msg.slice(0, 14)); }
+    }
     phase = 'verify';
     // 긴 글은 값이 늦게 다 찬다 — 바로 한 번 읽고, 다르면 0.5초 간격으로 최대 4번 다시 읽는다
     let got;
@@ -100,10 +105,12 @@ function run(argv) {
     phase = 'press';
     const btn = buttonNamed(f.w, '전송');
     if (!btn) return JSON.stringify({ ok: false, step: 'NO_SEND_BUTTON' });
-    axPress(btn); // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
+    // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
+    const press = pressWhenEnabled(btn, 3);
+    if (!press.pressed) return JSON.stringify({ ok: false, step: 'SEND_BUTTON_OFF', waitMs: press.waitMs, boxLen: wipe(f.box) });
     delay(0.5);
     const after = boxText(f.box);
-    return JSON.stringify({ ok: true, step: 'PRESSED', boxAfter: after === null ? -1 : after.length });
+    return JSON.stringify({ ok: true, step: 'PRESSED', boxAfter: after === null ? -1 : after.length, waitMs: press.waitMs, leftover });
   } catch (e) {
     return JSON.stringify({ ok: false, step: 'AX_ERROR', phase, err: String(e) });
   }
