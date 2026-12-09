@@ -339,8 +339,10 @@ function run(argv) {
     if (!header()) return failClose({ step: 'REPLY_CLOSED_BEFORE_SEND' });
     if (userActed()) return failClose({ step: 'USER_ACTED', at: 'send' });
     // 카톡은 AXPress에 오류를 돌려줘도 실제로 보낸다 — 나갔는지는 부른 쪽이 DB로 확인한다
-    const press = pressWhenEnabled(sendBtn, 3);
+    const press = pressWhenEnabled(sendBtn, 3, true);
     out.waitMs = press.waitMs;
+    if (press.ime) out.imeWaitMs = press.ime.waitMs;
+    if (!press.pressed && press.ime) return failClose({ step: 'IME_BUSY', why: press.ime.why });
     if (!press.pressed) return failClose({ step: 'SEND_BUTTON_OFF' });
     delay(1);
     const b2 = box();

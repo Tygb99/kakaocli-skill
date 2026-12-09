@@ -67,11 +67,45 @@ function axPress(el) { return axDo(el, 'AXPress'); }
 // 「전송」처럼 글이 있어야 켜지는 단추를 켜진 뒤에 누른다. 카톡은 입력칸 값이 바뀐 뒤 단추를 조금 늦게 켜고(2026-12-09 실측: 값을 넣고
 // 0.1초 뒤 꺼져 있다가 약 0.05초 뒤 켜짐), 꺼진 단추를 누르면 오류 없이 아무 일도 안 일어난다 — 예전 System Events 길은 호출이 느려 우연히 피했다.
 // 켜짐을 못 읽는 단추는 바로 누른다. sec초 안에 안 켜지면 누르지 않는다. {pressed, code, waitMs}.
-function pressWhenEnabled(btn, sec) {
+// ime: 글을 보내는 「전송」이면 true — 켜진 뒤 사용자가 조합 중이 아닐 때까지 기다렸다 곧바로 누른다(waitImeQuiet). 못 기다렸으면
+// 누르지 않고 {pressed: false, ime: {ok: false, why, waitMs}}.
+function pressWhenEnabled(btn, sec, ime) {
   const t0 = Date.now();
   const on = waitFor(() => axVal(btn, 'AXEnabled') !== false, Math.ceil(sec / 0.05), 0.05);
   const waitMs = Date.now() - t0;
-  return on ? { pressed: true, code: axPress(btn), waitMs } : { pressed: false, waitMs };
+  if (!on) return { pressed: false, waitMs };
+  const q = ime ? waitImeQuiet() : null;
+  if (q && !q.ok) return { pressed: false, waitMs, ime: q };
+  return { pressed: true, code: axPress(btn), waitMs, ime: q };
+}
+
+// 사용자의 입력기 조합을 끊지 않기(SKILL.md §8-9, 2026-12-09 실측). 카톡은 뒤에 있어도 「전송」을 처리하는 순간 입력기를 카톡 입력칸에
+// 잠깐 붙였다 떼고(4~12ms), 사용자가 다른 앱에서 단어를 조합하던 중이면 그 조합이 끊긴다. 멘션의 키(카톡 PID로 보낸 키)도 카톡 입력칸의
+// 입력기를 거친다. 그래서 그런 동작 바로 앞에서 조합 기록기(kakao-ime-watch.py)의 상태 파일과 마지막 키·누름 시각을 본다.
+// 막는 까닭: COMPOSING(조합 중 — 기록기가 모르는 상태도 여기에 넣는다), TYPING(마지막 입력기 기록이나 키·누름 뒤 IME_SETTLE초가
+// 안 지났다 — 단어를 막 확정하고 다음 글자를 치려는 참일 수 있다), NO_WATCH(기록기가 멈춤 — 키·누름이 IME_BLIND초 멎어야 지나간다). 지나가면 ''.
+// 키·누름 시각만으로는 모자라다: 화면 키보드를 머물러 누르기로 누르면 누름·키 시각이 실제보다 약 0.5초 앞서 찍힌다(2026-12-09 실측 —
+// 조합 확정 0.044초 뒤에 「마지막 키 뒤 0.8초」를 통과했다). 그래서 기록기가 적은 마지막 입력기 기록 시각(t — 입력기가 실제로 처리한 때)도 본다.
+var IME_SETTLE = 2;
+var IME_BLIND = 60;
+function imeBlocker() {
+  const idle = Math.min($.CGEventSourceSecondsSinceLastEventType(0, 10), $.CGEventSourceSecondsSinceLastEventType(0, 1));
+  const path = envGet('KAKAO_IME_STATE') || ObjC.unwrap($.NSHomeDirectory()) + '/.cache/kakaocli-skill/ime.json';
+  let st = null;
+  try { st = JSON.parse(ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null))); } catch (e) { st = null; }
+  if (!st || Date.now() / 1000 - Number(st.beat || 0) > 3) return idle >= IME_BLIND ? '' : 'NO_WATCH';
+  if (st.composing !== false) return 'COMPOSING';
+  return idle >= IME_SETTLE && Date.now() / 1000 - Number(st.t || 0) >= IME_SETTLE ? '' : 'TYPING';
+}
+// 막는 까닭이 없어질 때까지 KAKAO_IME_WAIT초(기본 90)까지 0.05초마다 본다. 지나가는 즉시 돌아온다 — 부른 쪽은 곧바로 누른다.
+// KAKAO_IME_GATE=0이면 보지 않는다. {ok, why, waitMs}.
+function waitImeQuiet() {
+  if (envGet('KAKAO_IME_GATE') === '0') return { ok: true, why: '', waitMs: 0 };
+  const limit = Number(envGet('KAKAO_IME_WAIT') || 90) * 1000;
+  const t0 = Date.now();
+  let why = imeBlocker();
+  while (why && Date.now() - t0 < limit) { delay(0.05); why = imeBlocker(); }
+  return { ok: !why, why, waitMs: Date.now() - t0 };
 }
 // 이 프로세스의 접근성 호출이 대답을 기다리는 시간(초). 카톡이 멈춰도 스크립트가 끝없이 기다리지 않게 머리에서 한 번 건다.
 function axTimeout(sec) { return $.AXUIElementSetMessagingTimeout($.AXUIElementCreateSystemWide(), sec); }

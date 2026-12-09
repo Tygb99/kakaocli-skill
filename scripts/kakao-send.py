@@ -51,6 +51,9 @@
                 그래도 키 입력이 이어지면 FAIL QUIET_TIMEOUT. 창이 보던 창 위로 가느냐와는 상관없다(그것은 --raise-wait).
   --front-wait: 대상 카톡이 맨 앞 앱이고 지금 보내면 사용자를 방해하는 경우(위 FRONT_SAFE가 아닌 경우) 이 초만큼 기다린다(기본 20).
                 끝까지 앞이면 FAIL APP_IS_FRONT — 쓰는 중인 앱에서 창을 열면 치던 글이 다른 방으로 갈 수 있다.
+  --ime-wait  : 글·답장·멘션의 「전송」(멘션은 키도)은 사용자가 다른 앱에서 글자를 조합하는 중이 아닐 때만 누른다 — 누르는
+                순간 카톡이 입력기를 잠깐 카톡 입력칸에 붙여 그 조합이 끊긴다(SKILL.md §8-9). 한 번에 이 초(기본 90)까지 기다리고,
+                못 기다리면 IME_BUSY로 다시 해 본다(모두 IME_TRIES번). 그래도 조합 중이면 FAIL IME_BUSY(보내지 않는다).
   --bundle-id·--pid : 프로필 없이 대상 앱을 직접 고를 때. --pid의 번들 ID가 다르면 UI 스크립트가 WRONG_APP으로 멈춘다.
   --me        : 내 user id. 없으면 프로필·환경변수의 값. 전송 확인·답장 원글 확인·새 글 검사에 쓴다.
 카톡 창이 보던 창을 가리는 시간을 줄인다(kakao-stage-ui.js 머리말에 실측): 카톡을 앞으로 띄우지 않고, 클립보드를 쓰지 않고,
@@ -104,7 +107,8 @@ TYPES = {'photo': (2, 27), 'attach': (18,)}
 VIDEO_EXT = ('.mp4', '.mov', '.m4v')
 PENDING = 9223372036854775807  # 보내는 중인 글의 임시 logId(INT64 최대) — 확인할 때 뺀다
 # 넣기가 실패한 뒤 입력칸에 우리 글이 남을 수 있고, 실제로는 나갔을 수도 있는 단계 — 지우고 입력칸 0자를 확인한 뒤 DB를 본다
-DIRTY_STEPS = ('VALUE_MISMATCH', 'LOST_AFTER_SET', 'AX_ERROR', 'UI_ERROR', 'NO_SEND_BUTTON', 'UI_TIMEOUT')
+DIRTY_STEPS = ('VALUE_MISMATCH', 'LOST_AFTER_SET', 'AX_ERROR', 'UI_ERROR', 'NO_SEND_BUTTON', 'UI_TIMEOUT', 'IME_BUSY')
+IME_TRIES = 4   # 「전송」 앞에서 사용자의 조합이 끝나기를 기다리는 횟수(한 번에 --ime-wait초)
 
 
 def same_text(got: object, want: str) -> bool:
@@ -150,8 +154,23 @@ def Q(key: str, sql: str) -> list[list[Any]]:
 osa = E.osa
 
 
+def ime_wait() -> float:
+    return float(os.environ.get('KAKAO_IME_WAIT') or 90)
+
+
+def ime_retry(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """「전송」을 누르는 화면 스크립트가 사용자의 조합이 끝나기를 못 기다렸으면(IME_BUSY) 모두 IME_TRIES번까지 다시 부른다.
+    글·멘션 스크립트는 누르기 전에 멈췄으므로 다시 불러도 두 번 나가지 않는다. 다시 부른 횟수는 imeTries."""
+    res = call()
+    tries = 1
+    while res.get('step') == 'IME_BUSY' and tries < IME_TRIES:
+        res = call()
+        tries += 1
+    return {**res, 'imeTries': tries} if tries > 1 else res
+
+
 def ui(title: str, path: str, mode: str) -> dict[str, object]:
-    return osa('kakao-send-ui.js', title, path, mode)
+    return osa('kakao-send-ui.js', title, path, mode, timeout=int(90 + ime_wait()))
 
 
 def list_place(a: argparse.Namespace) -> tuple[str, str, bool]:
@@ -388,6 +407,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument('--notice', action='store_true', help='그 방의 공지(톡게시판)를 읽어 찍는다')
     ap.add_argument('--again', action='store_true', help='이 방 마지막 글과 같은 글이어도 일부러 또 보낸다')
     ap.add_argument('--front-wait', type=float, default=20.0, help='대상 카톡이 맨 앞 앱이면 기다릴 초')
+    ap.add_argument('--ime-wait', type=float, default=90.0,
+                    help='「전송」 앞에서 사용자가 다른 앱에서 글자를 조합하는 중이면 끝나기를 한 번에 기다릴 초(IME_TRIES번까지)')
     ap.add_argument('--raise-wait', type=float, default=10.0,
                     help='마지막 누름이 화면 키보드 판 위일 때(창이 보던 창 위로 간다) 보통 창을 누르기를 기다려 볼 초. 넘어도 진행한다')
     ap.add_argument('--quiet-gate', type=float, default=15.0,
@@ -411,6 +432,7 @@ def run(argv: list[str] | None = None) -> int:
     _held.clear()
     ap = build_parser()
     a = ap.parse_args(argv)
+    os.environ['KAKAO_IME_WAIT'] = f'{a.ime_wait:g}'
     try:
         rc = prepare(ap, a)
     finally:
@@ -882,7 +904,7 @@ def send_text(a: argparse.Namespace, _kind: str, p: str, key: str, me: int) -> t
 
     start = int(time.time()) - 2
     before = max_log(a, key)
-    res = with_window(a, lambda: ui(a.window, path, 'send'), lines)
+    res = with_window(a, lambda: ime_retry(lambda: ui(a.window, path, 'send')), lines)
     emit('\n'.join(lines + [json.dumps(res, ensure_ascii=False)]))
     if not res.get('ok'):
         if res.get('step') not in DIRTY_STEPS:
@@ -1072,7 +1094,9 @@ def leaked(a: argparse.Namespace, key: str, me: int, before: int, lines: list[st
 
 
 def mention_ui(a: argparse.Namespace, path: str, mode: str) -> dict[str, object]:
-    return borrow(a, '멘션', lambda: osa('kakao-mention-ui.js', a.window, path, mode, *a.mention, timeout=30 + 15 * len(a.mention)))
+    # 멘션은 이름마다 키 두 번(@·Return)과 「전송」 앞에서 사용자의 조합이 끝나기를 기다릴 수 있다
+    budget = 30 + 15 * len(a.mention) + ime_wait() * (2 * len(a.mention) + 1)
+    return borrow(a, '멘션', lambda: osa('kakao-mention-ui.js', a.window, path, mode, *a.mention, timeout=int(budget)))
 
 
 def mention_lines(att: str, want: int, lines: list[str], log_id: object) -> bool:
@@ -1116,7 +1140,7 @@ def send_mention(a: argparse.Namespace, text: str, key: str, me: int) -> tuple[b
             lines.append('DRYRUN_OK' if res.get('ok') else f"FAIL {res.get('step')}")
             return bool(res.get('ok')), lines
         start = int(time.time()) - 2
-        res = with_window(a, lambda: mention_ui(a, path, 'send'), lines)
+        res = with_window(a, lambda: ime_retry(lambda: mention_ui(a, path, 'send')), lines)
         lines.append(json.dumps(res, ensure_ascii=False))
         cover()
         if not res.get('ok'):
@@ -1231,7 +1255,7 @@ def reply_target(a: argparse.Namespace, key: str, me: int) -> dict[str, object]:
 
 
 def reply_ui(a: argparse.Namespace, mode: str, target_path: str, msg_path: str | None = None) -> dict[str, object]:
-    call = lambda: osa('kakao-reply-ui.js', a.window, mode, target_path, *([msg_path] if msg_path else []), timeout=240)  # noqa: E731
+    call = lambda: osa('kakao-reply-ui.js', a.window, mode, target_path, *([msg_path] if msg_path else []), timeout=int(240 + ime_wait()))  # noqa: E731
     # close·restore는 답장 「닫기」·검색 단추만 누른다(초점을 가져가지 않는다)
     return borrow(a, '답장 메뉴', call) if mode in ('open', 'set', 'send') else call()
 
@@ -1302,12 +1326,12 @@ def send_reply(a: argparse.Namespace, text: str, key: str, me: int) -> tuple[boo
             res = with_window(a, lambda: reply_ui(a, 'open', tpath), lines)
             lines.append(json.dumps(res, ensure_ascii=False))
             if res.get('ok'):
-                res = mention_ui(a, mpath, mode)
+                res = ime_retry(lambda: mention_ui(a, mpath, mode))
                 lines.append(json.dumps(res, ensure_ascii=False))
                 if res.get('ok') and not a.dry_run:  # 돋보기로 옛 글 묶음을 불렀으면 최신 글로 돌려놓는다
                     lines.append(json.dumps(reply_ui(a, 'restore', tpath), ensure_ascii=False))
         else:
-            res = with_window(a, lambda: reply_ui(a, mode, tpath, mpath), lines)
+            res = with_window(a, lambda: ime_retry(lambda: reply_ui(a, mode, tpath, mpath)), lines)
             lines.append(json.dumps(res, ensure_ascii=False))
         if res.get('step') in ('REPLY_ALREADY_OPEN', 'BOX_NOT_EMPTY'):
             lines.append(f"FAIL {res.get('step')}")
@@ -1322,7 +1346,8 @@ def send_reply(a: argparse.Namespace, text: str, key: str, me: int) -> tuple[boo
             if leaked(a, key, me, before, lines):
                 return False, lines
             if not res.get('ok'):
-                if a.reply_fallback:
+                # 조합이 안 끝나서 못 보낸 것은 답장을 못 붙인 것이 아니다 — 보통 글로 바꿔 보내지 않는다
+                if a.reply_fallback and res.get('step') != 'IME_BUSY':
                     # 답장을 닫고 입력칸 0자·내 새 글 0개를 방금 확인했다
                     return reply_fallback(a, text, key, me, str(res.get('step')), lines)
                 lines.append(f"FAIL {res.get('step')}")
