@@ -72,7 +72,7 @@ function run(argv) {
     if (mode === 'clear') {
       // 사용자가 치던 글을 지우지 않는다: 우리가 넣은 글과 똑같을 때만 비운다(10/14 21:2x 사고).
       if (!cur.length) return JSON.stringify({ ok: true, step: 'ALREADY_EMPTY' });
-      if (!ours(cur)) return JSON.stringify({ ok: false, step: 'NOT_OURS', head: cur.slice(0, 40) });
+      if (!ours(cur)) return JSON.stringify({ ok: false, step: 'NOT_OURS', len: cur.length });
       phase = 'clear';
       const left = wipe(f.box);
       return JSON.stringify({ ok: left === 0, step: 'CLEARED', had: cur.length, boxLen: left });
@@ -80,7 +80,8 @@ function run(argv) {
     // 보내다 만 같은 글(누른 전송이 안 먹어 칸에 남은 것)은 다시 넣지 않고 그대로 보낸다. 글자까지 같지 않은 글은 사용자가 치던 것일 수 있어 멈춘다.
     // set(연습 실행)은 끝에 칸을 비우므로 남은 글을 쓰지 않는다 — 남은 글을 지우면 다시 보낼 길이 없어진다.
     const leftover = mode === 'send' && cur.length > 0 && cur === norm(msg);
-    if (cur.length && !leftover) return JSON.stringify({ ok: false, step: 'BOX_NOT_EMPTY', head: cur.slice(0, 40) });
+    // 칸에 있던 글은 사람이 치던 글일 수 있다 — 글자는 내지 않고 글자 수(len)만 낸다(위 NOT_OURS도 같다)
+    if (cur.length && !leftover) return JSON.stringify({ ok: false, step: 'BOX_NOT_EMPTY', len: cur.length });
     phase = 'set';
     if (!leftover) {
       axSet(f.box, 'AXValue', msg);

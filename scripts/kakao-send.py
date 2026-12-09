@@ -1087,7 +1087,8 @@ def leaked(a: argparse.Namespace, key: str, me: int, before: int, lines: list[st
     time.sleep(3)
     new = my_new(a, key, me, before)
     if new:
-        lines.append(f'FAIL LEAKED {new[0][0]} — 보내지 않아야 했는데 내 새 글 {len(new)}개: {str(new[0][5])[:40]!r}')
+        # 사람이 쓰는 계정이면 그 글은 사람이 직접 친 글일 수 있다 — 글은 적지 않고 글자 수만 적는다(logId로 DB에서 본다)
+        lines.append(f'FAIL LEAKED {new[0][0]} — 보내지 않아야 했는데 내 새 글 {len(new)}개(첫 글 {len(str(new[0][5]))}자)')
         return True
     lines.append(f'DB_CHECK my_new=0 (logId>{before})')
     return False

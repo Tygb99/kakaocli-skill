@@ -130,7 +130,7 @@ function run(argv) {
     const b0 = box();
     if (!b0) return done({ step: 'NO_INPUT_BOX' });
     const had = mustText(b0.el);
-    if (had.length) return done({ step: 'BOX_NOT_EMPTY', head: had.slice(0, 40) });
+    if (had.length) return done({ step: 'BOX_NOT_EMPTY', len: had.length });
 
     const { area: sa0, table: tb, bar: sb } = table();
     const want = norm(target.text || '');

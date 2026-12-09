@@ -57,7 +57,7 @@ function run(argv) {
   const box = found.el;
   const first = boxText(box);
   if (first === null) return done({ step: 'AX_ERROR', err: '입력칸 값을 못 읽음' });
-  if (first.length) return done({ step: 'BOX_NOT_EMPTY', head: first.slice(0, 40) });
+  if (first.length) return done({ step: 'BOX_NOT_EMPTY', len: first.length });
   const val = () => mustText(box);
 
   // 고르기 창: 표가 든 스크롤 영역 중 첫 번째(대화 기록)를 뺀 것
