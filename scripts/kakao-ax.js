@@ -82,9 +82,11 @@ function pressWhenEnabled(btn, sec, ime) {
 // 사용자의 입력기 조합을 끊지 않기(SKILL.md §8-9, 2026-12-09 실측). 카톡은 뒤에 있어도 「전송」을 처리하는 순간 입력기를 카톡 입력칸에
 // 잠깐 붙였다 떼고(4~12ms), 사용자가 다른 앱에서 단어를 조합하던 중이면 그 조합이 끊긴다. 멘션의 키(카톡 PID로 보낸 키)도 카톡 입력칸의
 // 입력기를 거친다. 그래서 그런 동작 바로 앞에서 조합 기록기(kakao-ime-watch.py)의 상태 파일과 마지막 키·누름 시각을 본다.
-// 막는 까닭: COMPOSING(조합 중 — 기록기가 모르는 상태도 여기에 넣는다), TYPING(방금 키나 누름 — 그 키의 조합 기록이 아직 안 왔을 수 있다),
-// NO_WATCH(기록기가 멈춤 — 키·누름이 IME_BLIND초 멎어야 지나간다). 지나가면 ''.
-var IME_SETTLE = 0.8;
+// 막는 까닭: COMPOSING(조합 중 — 기록기가 모르는 상태도 여기에 넣는다), TYPING(마지막 입력기 기록이나 키·누름 뒤 IME_SETTLE초가
+// 안 지났다 — 단어를 막 확정하고 다음 글자를 치려는 참일 수 있다), NO_WATCH(기록기가 멈춤 — 키·누름이 IME_BLIND초 멎어야 지나간다). 지나가면 ''.
+// 키·누름 시각만으로는 모자라다: 화면 키보드를 머물러 누르기로 누르면 누름·키 시각이 실제보다 약 0.5초 앞서 찍힌다(2026-12-09 실측 —
+// 조합 확정 0.044초 뒤에 「마지막 키 뒤 0.8초」를 통과했다). 그래서 기록기가 적은 마지막 입력기 기록 시각(t — 입력기가 실제로 처리한 때)도 본다.
+var IME_SETTLE = 2;
 var IME_BLIND = 60;
 function imeBlocker() {
   const idle = Math.min($.CGEventSourceSecondsSinceLastEventType(0, 10), $.CGEventSourceSecondsSinceLastEventType(0, 1));
@@ -93,7 +95,7 @@ function imeBlocker() {
   try { st = JSON.parse(ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null))); } catch (e) { st = null; }
   if (!st || Date.now() / 1000 - Number(st.beat || 0) > 3) return idle >= IME_BLIND ? '' : 'NO_WATCH';
   if (st.composing !== false) return 'COMPOSING';
-  return idle >= IME_SETTLE ? '' : 'TYPING';
+  return idle >= IME_SETTLE && Date.now() / 1000 - Number(st.t || 0) >= IME_SETTLE ? '' : 'TYPING';
 }
 // 막는 까닭이 없어질 때까지 KAKAO_IME_WAIT초(기본 90)까지 0.05초마다 본다. 지나가는 즉시 돌아온다 — 부른 쪽은 곧바로 누른다.
 // KAKAO_IME_GATE=0이면 보지 않는다. {ok, why, waitMs}.
