@@ -368,7 +368,7 @@ python3 scripts/kakao-send.py --chat-id <CHAT_ID> --file msg.txt --mention-user 
 | `FAIL CONTENT_MISMATCH` | 글은 나갔는데 DB 글이 보낸 파일과 다르다. 다시 보내지 마라 — 그 방을 DB로 확인한다 |
 | `FAIL WRONG_ROOM chat=…` | 창 이름이 `--chat-id` 방이 아니었다 — 글이 다른 방(chat=…)으로 나갔다. 다시 보내지 마라 |
 | `OPEN_OK <제목> OPENED·ALREADY_OPEN` | `--open-only`로 창을 열었거나 이미 열려 있었다. 아무것도 보내지 않았다 |
-| `FAIL LEAKED <logId>` | 답장·멘션 dry-run이나 실패 뒤 DB에 내 새 글이 생겼다 — 보내면 안 되는 글이 나갔다. 그 방을 바로 확인한다 |
+| `FAIL LEAKED <logId>` | 답장·멘션 dry-run이나 실패 뒤 DB에 내 새 글이 생겼다 — 보내면 안 되는 글이 나갔다. 그 방을 바로 확인한다. 사람이 쓰는 계정이면 사람이 친 글일 수 있어 글은 적지 않고 글 수·첫 글 글자 수만 적는다(내용은 logId로 DB에서) |
 | `FAIL REPLY_NOT_LINKED` | 글은 나갔지만 답장으로 이어지지 않고 보통 글로 갔다. 다시 보내지 마라 |
 | `FAIL WINDOW_OPEN_FAILED <이유>`·`AMBIGUOUS` | 창을 못 열었다. 같은 이름 줄이 여럿인데 DB로 차례를 못 정했으면 `--open-hint`(§8-2). 이유가 `ROOM_IN_FOLDER`면 「조용한 채팅방」 안의 방이라 본창 목록에 줄이 없다 — 그 방 창을 사람이 열어 둬야 한다(내 오픈프로필 묶음 안의 1:1은 이 오류가 아니다 — 프로필 줄을 거쳐 연다, §8-2) |
 | `SENT <logId> len=… sha=… first="…"` | 보낸 뒤 DB에 실제로 들어간 글로 만든 영수증 줄(보고는 이 줄로 쓴다) |
@@ -400,7 +400,7 @@ python3 scripts/kakao-send.py --chat-id <CHAT_ID> --file msg.txt --mention-user 
 | `FAIL TYPE_MISMATCH` | 보내졌지만 기대한 종류가 아니다(예: `--photo`에 사진이 아닌 파일을 줘서 type 18로 갔다). 다시 보내지 마라 |
 | `FAIL NO_PASTE_MENU`·`NO_CONFIRM_SHEET`·`COUNT_MISMATCH` | 붙여넣기 메뉴·확인 시트 단계에서 멈췄거나 시트의 개수가 달랐다(취소함). 보내지 않았다 |
 | `FAIL WINDOW_NOT_OPEN` | `--no-open`인데 그 제목의 창이 없다 |
-| `FAIL BOX_NOT_EMPTY` | 입력칸에 이미 다른 글이 있다. 덮지도 지우지도 않는다. 보낼 글과 글자까지 같은 글이 남아 있으면(전송이 안 먹어 남은 우리 글) `--send`는 다시 넣지 않고 그 글을 보낸다(출력 `leftover: true`). 연습 실행은 끝에 칸을 비우므로 그런 칸에서도 이 줄로 멈춘다 |
+| `FAIL BOX_NOT_EMPTY` | 입력칸에 이미 다른 글이 있다. 덮지도 지우지도 않는다. 보낼 글과 글자까지 같은 글이 남아 있으면(전송이 안 먹어 남은 우리 글) `--send`는 다시 넣지 않고 그 글을 보낸다(출력 `leftover: true`). 연습 실행은 끝에 칸을 비우므로 그런 칸에서도 이 줄로 멈춘다. 칸에 있던 글은 사람이 치던 글일 수 있어 출력에는 글자 수(`len`)만 낸다(`clear`의 `NOT_OURS`도 같다) |
 | `FAIL SEND_BUTTON_OFF` | 글을 넣었는데 「전송」 단추가 3초 안에 켜지지 않았다. 누르지 않고 넣은 글을 비웠다(답장·멘션 포함) |
 | `FAIL VALUE_MISMATCH` | 넣은 값이 (0.5초 간격 4번 다시 읽어도) 파일과 달라 입력칸을 비우고 멈췄다. 출력 `boxLen`이 비운 뒤 남은 글자 수다 |
 | `FAIL NOT_IN_DB` | 버튼은 눌렀는데 15초 안에 DB에 안 보인다(다른 방에서도 안 보인다) |
