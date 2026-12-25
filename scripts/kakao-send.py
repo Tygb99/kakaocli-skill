@@ -280,6 +280,10 @@ def borrow(a: argparse.Namespace, what: str, call: Callable[[], dict[str, Any]])
     조작하는 동안 사용자가 키나 마우스를 누르면 화면 스크립트가 키를 받는 단계(「열기」·「N개 전송」·메뉴 항목·Return·「전송」) 앞에서
     멈춘다(KAKAO_FRONT_T0 → USER_ACTED). 그사이 사용자가 카톡을 떠났으면 빌리지 않고 그냥 한다."""
     if not RUN.get('borrow'):
+        came = front_came(a, what, sheet=True)
+        if came:
+            return came
+    if not RUN.get('borrow'):
         return call()
     if not quiet_gate(a, what):
         return {'ok': False, 'step': 'QUIET_TIMEOUT'}
@@ -298,6 +302,32 @@ def borrow(a: argparse.Namespace, what: str, call: Callable[[], dict[str, Any]])
     if back.get('step') not in ('KEPT', 'RESTORED', 'LEFT'):
         emit(f"FRONT_REFOCUS_FAILED {back.get('step')} — 쓰던 창으로 초점을 돌리지 못했다. 치는 글이 다른 방 창으로 갈 수 있다")
     return res
+
+
+def front_came(a: argparse.Namespace, what: str, sheet: bool) -> dict[str, Any] | None:
+    """시작할 때 뒤에 있던 카톡을 실행 도중 사용자가 앞으로 꺼냈는지 조작 하나를 하기 바로 앞에서 다시 본다(시작 때 앞이었으면 그때 정한
+    규칙을 따르므로 보지 않는다). 2026-12-12 여러 파일을 뒤에서 보내는 사이 사용자가 카톡을 앞으로 꺼냈는데(초점은 엔진이 다루던
+    방 창에 내려앉았다) 앞 앱을 시작 때 한 번만 보아 다음 사진 시트를 그대로 열었다 — 시트가 초점을 가져갔다.
+    그래서 시작 때와 같은 규칙으로 정한다: 시트·메뉴처럼 초점을 가져가는 조작(sheet)은 front_borrow 계정이면 빌려 쓰고, 글 넣기는
+    사용자가 보내려는 방 창이 아닌 다른 창에 있으면 그대로 한다(FRONT_SAFE와 같다). 아니면 사용자가 카톡을 떠나기를 --front-wait초
+    기다렸다 못 떠나면 멈춘다. 돌려주는 값: 멈출 때 {'ok': False, 'step': 'APP_IS_FRONT CAME_FRONT'}, 해도 될 때 None."""
+    pid = RUN.get('pid')
+    if not pid or RUN.get('borrow') or RUN.get('front_safe') or E.front_pid() != pid:
+        return None
+    if sheet and prof.front_borrow:
+        RUN['borrow'] = True
+        os.environ['KAKAO_FRONT_OPEN'] = '1'
+        os.environ['KAKAO_QUIET_GATE'] = f'{a.quiet_gate:g}'
+        emit(f'FRONT_BORROW {what} 실행 도중 사용자가 이 카톡을 앞에 꺼냈다 — 키 입력이 멎었을 때 초점을 잠깐 빌려 하고 쓰던 창·입력칸으로 돌려놓는다')
+        return None
+    if not sheet:
+        look = osa('kakao-stage-ui.js', 'prep', a.window, timeout=60)
+        if look.get('ok') and look.get('front') and look.get('focusIsTarget') is False:
+            return None
+    emit(f'FRONT_CAME {what} 실행 도중 사용자가 이 카톡을 앞에 꺼냈다 — 떠나기를 최대 {a.front_wait:g}초 기다린다')
+    if E.wait_not_front(pid, a.front_wait):
+        return None
+    return {'ok': False, 'step': 'APP_IS_FRONT CAME_FRONT'}
 
 
 def restore_focus(a: argparse.Namespace, user: dict[str, Any]) -> dict[str, Any]:
@@ -641,6 +671,7 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
             emit(f'FAIL APP_{step}' if step == 'APP_NOT_RUNNING' else f'FAIL LAUNCH {step}')
             return 1
         launched = True
+    RUN['pid'] = pid
     expect = ''
     if a.twin or (prof.agent_only and a.last_text):
         # 창 제목만 믿지 않는다: 제목이 같은 방이 또 있거나 사람이 안 쓰는 계정이면, 열려 있는 그 제목 창이 이 방의 창인지 창 안 글·표시로 대조한다.
@@ -704,6 +735,7 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
     # (2026-12-08 20:25 에이전트 계정의 한 1:1 방 창이 디스코드 위에 떠 있었다 — 그 방은 10-27에 「항상 위에 유지」가 켜졌다)
     keep = (prof.keep_open or a.keep_open or a.open_only) and not getattr(a, 'always_on_top', False)
     stray = False   # 연 창에 카톡 안 초점이 남았다 — 열어 두는 계정이어도 닫는다
+    RUN['front_safe'] = front_safe   # 시작 때 앞이던 카톡의 규칙을 정했다 — 실행 도중 다시 보지 않는다(front_came)
     if prep.get('mismatch'):
         # 같은 제목의 다른 방 창이 열려 있다(사람이 쓰는 계정이라 닫지 않았다) — 화면 스크립트는 제목으로 창을 고르므로 글이 다른 방으로 갈 수 있다
         emit(f"FAIL TWIN_WINDOW_OPEN 제목이 「{a.window}」인 다른 방의 창이 열려 있다 — 그 창을 닫은 뒤 다시. 보내지 않았다")
@@ -888,6 +920,10 @@ def send_text(a: argparse.Namespace, _kind: str, p: str, key: str, me: int) -> t
     path = os.path.abspath(p)
     lines: list[str] = []
     uncover()
+    came = front_came(a, '글 넣기', sheet=False)
+    if came:
+        emit(f"FAIL {came['step']} — 실행 도중 사용자가 이 카톡을 쓰기 시작했다({a.front_wait:g}초 기다림). 보내지 않았다")
+        return 1, ''
     if a.dry_run:
         res = with_window(a, lambda: ui(a.window, path, 'set'), lines)
         emit('\n'.join(lines + [json.dumps(res, ensure_ascii=False)]))
