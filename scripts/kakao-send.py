@@ -1323,8 +1323,10 @@ def reply_target(a: argparse.Namespace, key: str, me: int) -> dict[str, object]:
     media = typ in MEDIA_TYPES
     if not media and (typ not in (1, 26) or not message.strip()):
         raise RuntimeError(f'REPLY_TARGET_NOT_TEXT type={typ} (글·사진·동영상·파일만 답장할 수 있다 — 지운 글은 type에 16384가 더해진다)')
+    # 화면 스크립트는 줄바꿈 종류(\r\n·\r·\n)를 가리지 않고 글을 맞춘다 — 같은 기준으로 센다. 다르게 세면 줄바꿈만 다른 글이 하나뿐인 글로 보인다
+    one_nl = "replace(replace({}, char(13)||char(10), char(10)), char(13), char(10))".format
     same = 1 if media else int(Q(key, f"SELECT count(*) FROM NTChatMessage WHERE chatId={a.chat_id} "
-                                               f"AND message={sql_str(message)}")[0][0])
+                                               f"AND {one_nl('message')}={one_nl(sql_str(message))}")[0][0])
     older, newer = context(a, key, True), context(a, key, False)
     # 돋보기 검색어: 원글이 그 방에 하나뿐인 글이면 원글, 아니면(같은 내용·사진·파일) 가장 가까운 옆 글 중 하나뿐인 글(앞뒤 8개까지)
     query, anchor = (search_query(a, key, message), a.reply_to) if not media and same == 1 else (None, 0)

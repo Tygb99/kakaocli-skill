@@ -74,6 +74,12 @@ function run(argv) {
       const left = boxText(box);
       return left === null ? -1 : left.length;
     };
+    // 넣은 글과 글자까지 같을 때만 비운다 — 사용자가 그 방 창으로 와 있을 때. 그사이 친 글자가 하나라도 섞였으면 그대로 둔다
+    const takeBack = (box) => {
+      for (let i = 0; i < 4 && boxText(box) === norm(msg); i++) { axSet(box, 'AXValue', ''); delay(0.1); }
+      const left = boxText(box);
+      return left === null ? -1 : left.length;
+    };
     // 우리가 넣은 글: 원고와 같거나, 넣는 도중 실패해 원고 앞부분만 남은 것 — 남이 친 글은 지우지 않는다
     const ours = (cur) => cur === norm(msg) || norm(msg).startsWith(cur) || (cur.length >= 20 && cur.indexOf(norm(msg).slice(0, 20)) === 0);
     const fault = envGet('KAKAO_FAULT');
@@ -143,6 +149,7 @@ function run(argv) {
     const press = pressWhenEnabled(btn, 3, true, {
       beforePress: () => textBeforePress(p, f.w, () => boxText(f.box) === norm(msg))
     });
+    if (!press.pressed && press.recheck === 'USER_IN_ROOM') return JSON.stringify({ ok: false, step: 'USER_IN_ROOM', boxLen: takeBack(f.box) });
     if (!press.pressed && press.recheck) return JSON.stringify({ ok: false, step: press.recheck });
     if (!press.pressed && press.ime) return JSON.stringify({ ok: false, step: 'IME_BUSY', why: press.ime.why, imeWaitMs: press.ime.waitMs });
     if (!press.pressed) return JSON.stringify({ ok: false, step: 'SEND_BUTTON_OFF', waitMs: press.waitMs, boxLen: wipe(f.box) });

@@ -188,6 +188,9 @@ def front_pid() -> int:
     return _asn_pid(_lsappinfo('front'))
 
 
+# 화면 스크립트마다 모드 말이 오는 인자 자리. 다른 자리의 말은 방 제목일 수 있어 기록하지 않는다
+OSA_MODE_AT = {'kakao-stage-ui.js': 0, 'kakao-open-ui.js': 1, 'kakao-attach-ui.js': 1, 'kakao-reply-ui.js': 1,
+               'kakao-send-ui.js': 2, 'kakao-mention-ui.js': 2}
 OSA_TIMES_MAX = 1_000_000   # osa-times.log가 이보다 크면 .1로 밀어 둔다
 
 
@@ -198,7 +201,8 @@ def osa_times_path() -> str:
 def _osa_time(script: str, args: tuple[str, ...], sec: float, res: dict[str, Any]) -> None:
     """화면 스크립트 한 번이 걸린 시간을 osa-times.log에 한 줄 남긴다 — 보내기가 느렸을 때 어느 단계였는지 나중에 가린다
     (2026-12-12 답장 연습+보내기 220초를 출력만으로는 나눌 수 없었다). 창 제목·글·경로는 적지 않고 모드 말만 적는다."""
-    mode = next((a for a in args if re.fullmatch(r'[a-z][a-z_-]{1,15}', a)), '')
+    at = OSA_MODE_AT.get(script, len(args))
+    mode = args[at] if at < len(args) else ''
     line = {'t': round(time.time(), 2), 'bundle': os.environ.get('KAKAO_BUNDLE_ID', ''), 'script': script, 'mode': mode,
             'sec': round(sec, 2), 'step': res.get('step'), 'ok': res.get('ok')}
     path = osa_times_path()
