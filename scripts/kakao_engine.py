@@ -279,15 +279,24 @@ def quiet_seconds() -> float:
         return 0.0
 
 
-def wait_quiet(gate: float, wait: float) -> tuple[bool, float]:
-    """마지막 키 입력 뒤 gate초가 지날 때까지 기다린다(최대 wait초). (조용해졌는가, 기다린 초)를 돌려준다.
-    사용자가 대상 카톡을 직접 쓰는 중에 다른 방 창을 열 때만 쓴다 — 열기가 잠깐 초점을 가져가므로 치던 글이 엉뚱한 곳으로
-    가지 않게 한다. 창이 보던 창 위로 가느냐는 키 입력 뒤 시간이 아니라 마지막 누름 자리로 갈린다(raise_risk)."""
+def wait_quiet(gate: float, wait: float, *, background: bool = False) -> tuple[bool, float]:
+    """앞에서는 키만, 뒤에서는 가릴 위험이 있는 동안 키와 화면 키보드 누름이 멎기를 기다린다."""
+    def busy() -> bool:
+        if not background:
+            return quiet_seconds() < gate
+        sample = click.raise_risk()
+        if not sample['risky']:
+            return False
+        if isinstance(sample['key'], (int, float)) and sample['key'] < gate:
+            return True
+        return sample['why'] == 'OSK_CLICK' and isinstance(sample['click'], (int, float)) and sample['click'] < gate
+
     t0 = time.time()
-    while quiet_seconds() < gate:
-        if time.time() - t0 >= wait:
+    while busy():
+        left = wait - (time.time() - t0)
+        if left <= 0:
             return False, time.time() - t0
-        time.sleep(0.25)
+        time.sleep(min(left, 0.25))
     return True, time.time() - t0
 
 

@@ -43,7 +43,8 @@
   --again     : 이 방에 이 도구로 마지막에 보낸 글과 글자까지 같아도 일부러 또 보낸다(없으면 SEND_DUPLICATE, 종료 코드 3).
   --raise-wait: 창을 앞으로 내는 일(채팅 창 열기·사진과 파일 시트·답장 메뉴·멘션·공지 창·숨겨진 앱 보이기) 앞에서, 사용자의 마지막 누름이
                 화면 키보드 판 위면(그때는 뒤 앱의 창이 보던 창 위로 간다 — kakao_click.py) 보통 창을 누를 때까지 이 초(기본 10,
-                한 번 실행을 통틀어)만 기다려 본다. 못 기다려도 진행하고(RAISE_RISK 줄), 창이 보던 창을 가리면 조작이 끝나는 즉시
+                한 번 실행을 통틀어)만 기다려 본다. 위험이 남고 입력 중이면 키·화면 키보드 누름이 4초 멎기를 추가로 최대 5초
+                기다린 뒤 진행한다(RAISE_RISK 줄). 창이 보던 창을 가리면 조작이 끝나는 즉시
                 카톡을 숨긴다(COVER_HIDDEN 줄). 숨긴 카톡은 엔진이 스스로 다시 보이지 않는다 — 다음 보내기 때 잠깐 보였다 다시 숨긴다.
                 이미 뒤에 열려 있는 창에 글을 보내는 일은 창을 앞으로 내지 않아 기다리지 않는다.
   --quiet-gate: 사용자가 대상 카톡을 직접 쓰는 중에 다른 방 창을 여는 일(FRONT_OPEN)은 마지막 키 입력 뒤 이 초(기본 15)가 지났을 때만
@@ -244,9 +245,17 @@ def open_window(a: argparse.Namespace) -> dict[str, object]:
     return res
 
 
-def quiet_gate(a: argparse.Namespace, what: str, wait: float | None = None) -> bool:
+def quiet_gate(a: argparse.Namespace, what: str, wait: float | None = None, *, risk: str = '') -> bool:
     """사용자가 이 카톡을 쓰는 중에 창을 열 때: 마지막 키 입력 뒤 --quiet-gate초가 지날 때까지 기다린다(최대 --quiet-wait초).
-    못 기다리면 FAIL 줄을 내고 False."""
+    못 기다리면 FAIL 줄을 내고 False. 뒤에서 창이 가릴 위험만 있을 때는 짧게 기다리고 계속한다."""
+    if risk:
+        # 화면 키보드 연속 누름은 대부분 4초 이내였다. 여러 단계가 한도를 함께 쓴다.
+        budget = RUN['typing_left'] if isinstance(RUN.get('typing_left'), float) else 5.0
+        ok, waited = E.wait_quiet(4.0, budget, background=True)
+        RUN['typing_left'] = max(0.0, budget - waited)
+        emit(f'RAISE_RISK {risk} {what}: {RAISE_WHY.get(risk, risk)} — 창이 가리면 조작 직후 내린다',
+             f'typing_wait={waited:.2f}s capped={int(not ok)}')
+        return True
     ok, waited = E.wait_quiet(a.quiet_gate, a.quiet_wait if wait is None else wait)
     if waited >= 0.5:
         emit(f'QUIET waited={waited:.1f}s for={what}')
@@ -269,8 +278,11 @@ def low_gate(a: argparse.Namespace, what: str) -> str:
     if waited >= 0.5:
         emit(f'RAISE waited={waited:.1f}s for={what}')
     if why:
-        RUN['risky'] = True
-        emit(f'RAISE_RISK {why} {what}: {RAISE_WHY.get(why, why)} — 창이 보던 창 위에 뜰 수 있다. 가리면 조작이 끝나는 즉시 숨긴다')
+        _ = quiet_gate(a, what, risk=why)
+        # 기다리는 동안 보통 창을 눌렀으면 메뉴 직후 다시 아래로 내릴 수 있다.
+        why = E.raise_risk()
+        if why:
+            RUN['risky'] = True
     return why
 
 
@@ -442,7 +454,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument('--raise-wait', type=float, default=10.0,
                     help='마지막 누름이 화면 키보드 판 위일 때(창이 보던 창 위로 간다) 보통 창을 누르기를 기다려 볼 초. 넘어도 진행한다')
     ap.add_argument('--quiet-gate', type=float, default=15.0,
-                    help='창을 여는 동작은 마지막 키 입력 뒤 이 초가 지났을 때만 한다(그 전에 열면 창이 보던 창 위에 뜬다)')
+                    help='사용 중인 카톡의 초점을 빌리기 전에 키 입력이 멎어 있어야 하는 초')
     ap.add_argument('--quiet-wait', type=float, default=120.0, help='조용해지기를 기다릴 최대 초(넘으면 FAIL QUIET_TIMEOUT, 보내지 않는다)')
     ap.add_argument('--no-launch', action='store_true', help='대상 카톡이 꺼져 있어도 켜지 않는다')
     ap.add_argument('--bundle-id', help='프로필 없이 대상 앱 번들 ID를 직접 준다')
