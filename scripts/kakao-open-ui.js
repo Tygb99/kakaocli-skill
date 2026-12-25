@@ -365,6 +365,8 @@ function run(argv) {
     // 사용자가 이 카톡을 쓰는 중인데 열면 안 되는 경우는 아무것도 건드리기 전에 멈춘다(초점을 가져가기 직전에 rowReturnOpen이 한 번 더 본다)
     const early = userGuard(p, title, !!via, true);
     if (early) return done({ step: early });
+    // 채팅 창이 다른 화면 공간에 있으면(사용자가 다른 앱을 전체 화면으로 쓰는 중) 창 목록이 비어 닫힌 것처럼 보인다 — 메뉴를 누르기 전에 멈춘다(2026-12-12 실측)
+    if (onOtherSpace(p)) return done({ step: 'OTHER_SPACE' });
     const same = count(title);
     if (same > 1) return done({ step: 'AMBIGUOUS_WINDOWS', count: same });
     if (same === 1) return done({ ok: true, step: 'ALREADY_OPEN' });

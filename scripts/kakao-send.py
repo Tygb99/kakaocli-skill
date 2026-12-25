@@ -672,16 +672,28 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
             return 1
         launched = True
     RUN['pid'] = pid
-    expect = ''
-    if a.twin or (prof.agent_only and a.last_text):
-        # 창 제목만 믿지 않는다: 제목이 같은 방이 또 있거나 사람이 안 쓰는 계정이면, 열려 있는 그 제목 창이 이 방의 창인지 창 안 글·표시로 대조한다.
-        # 사람이 안 쓰는 계정이면 맞지 않는 창은 닫고 목록에서 다시 연다
-        expect = check_file(a)
-    try:
-        prep = osa('kakao-stage-ui.js', 'prep', a.window, *([expect, 'close-others' if prof.agent_only else 'keep'] if expect else []), timeout=60)
-    finally:
-        if expect:
-            os.unlink(expect)
+    def read_prep() -> dict[str, Any]:
+        expect = ''
+        if a.twin or (prof.agent_only and a.last_text):
+            # 창 제목만 믿지 않는다: 제목이 같은 방이 또 있거나 사람이 안 쓰는 계정이면, 열려 있는 그 제목 창이 이 방의 창인지 창 안 글·표시로 대조한다.
+            # 사람이 안 쓰는 계정이면 맞지 않는 창은 닫고 목록에서 다시 연다
+            expect = check_file(a)
+        try:
+            return osa('kakao-stage-ui.js', 'prep', a.window, *([expect, 'close-others' if prof.agent_only else 'keep'] if expect else []), timeout=60)
+        finally:
+            if expect:
+                os.unlink(expect)
+
+    prep = read_prep()
+    # 채팅 창이 다른 화면 공간에 있다(사용자가 다른 앱을 전체 화면으로 쓰는 중) — 접근성으로 창을 못 읽어 열린 창도 닫힌 것처럼 보인다.
+    # 그대로 가면 창 열기가 메뉴만 누르고 실패하며 다음 앞 창까지 바꾼다(2026-12-12 실측). 아무것도 건드리지 않고 --front-wait초 기다려 본다
+    deadline = time.time() + a.front_wait
+    while prep.get('ok') and prep.get('otherSpace') and time.time() < deadline:
+        time.sleep(1)
+        prep = read_prep()
+    if prep.get('otherSpace'):
+        emit(f'FAIL OTHER_SPACE 카톡 채팅 창이 지금 화면에 없다(다른 앱을 전체 화면으로 쓰는 중 등, {a.front_wait:g}초 기다림) — 아무것도 건드리지 않았고 보내지 않았다')
+        return 1
     if not prep.get('ok'):
         emit(json.dumps(prep, ensure_ascii=False))
         emit(f"FAIL STAGE_{prep.get('step')}")

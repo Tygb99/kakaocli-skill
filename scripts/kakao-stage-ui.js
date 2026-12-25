@@ -14,6 +14,7 @@
 //                               open: 그 채팅 창이 열려 있음, covered: 지금 보던 창 위에 겹쳐 있는 카톡 창 수.
 //                               prior: 대상 카톡이 뒤에 있을 때 그 카톡의 「다음 앞 창」 {focus, main} — AXFocusedWindow·AXMainWindow 각각
 //                               {id(화면 창 번호), title, frame}. finish가 보낸 뒤 이 창으로 되돌린다(restoreFront).
+//                               otherSpace: 채팅 창이 지금 보이는 화면 공간에 없다(kakao-ax.js onOtherSpace — 창을 읽을 수 없다).
 //  show                       : 숨겨진 앱을 보이게 하고 최소화된 본창을 편다(둘 다 창을 다시 놓는 동작이다 — 놓이는 자리는 아래 근거).
 //  closeall <창 제목>          : 그 제목의 채팅 창을 모두 닫는다(이름이 같은 방이 둘일 때). {ok, closed}
 //  duck <lower 0|1>           : 화면 조작 한 단계가 끝난 직후. 카톡 창이 보던 창 위에 겹쳐 있으면 내린다: lower=1(마지막 누름이 보통 창)이면
@@ -119,13 +120,15 @@ function findWin(p, key) {
 // 그 창에 초점이 간다(2026-12-12 확인 시험). 카톡 안 창 차례만 바꾸고 다른 앱은 건드리지 않는다.
 // 이미 주 창인 창에는 AXMain을 다시 넣지 않는다(다시 넣자 앞 앱 위로 올라온 적이 있다). 주 창으로 만들어도 초점 창이 안 따라오면 AXFocused를 넣는다.
 // 그사이 사용자가 이 카톡을 앞에 꺼냈으면(APP_IS_FRONT — 사용자가 고른 창이다) 숨겨져 있으면(HIDDEN) 건드리지 않는다.
-// 돌려주는 값 {step: RESTORED|ALREADY|NOT_RESTORED|GONE|NO_PRIOR|APP_IS_FRONT|HIDDEN, want, focus, main, covered}.
+// 채팅 창이 다른 화면 공간에 있으면(OTHER_SPACE — kakao-ax.js onOtherSpace) 창을 읽지 못해 건드리지 않는다.
+// 돌려주는 값 {step: RESTORED|ALREADY|NOT_RESTORED|GONE|NO_PRIOR|APP_IS_FRONT|HIDDEN|OTHER_SPACE, want, focus, main, covered}.
 function restoreFront(p, prior) {
   const key = prior.focus || prior.main;
   const r = { want: key ? key.title : null };
   if (!key) return Object.assign(r, { step: 'NO_PRIOR' });
   if (appIsFront(p.pid)) return Object.assign(r, { step: 'APP_IS_FRONT' });
   if (appHidden(p.pid)) return Object.assign(r, { step: 'HIDDEN' });
+  if (onOtherSpace(p)) return Object.assign(r, { step: 'OTHER_SPACE' });
   const w = findWin(p, key);
   if (!w) return Object.assign(r, { step: 'GONE' });
   const now = () => ({ f: focusedWindow(p), m: axEl(p.app, 'AXMainWindow') });
@@ -259,6 +262,8 @@ function run(argv) {
       out.covered = out.front ? 0 : covering(pid);
       // 뒤에 있는 카톡이면 지금 「다음 앞 창」을 적어 둔다 — 보낸 뒤 finish가 되돌린다
       if (!out.front) out.prior = { focus: winKey(focusedWindow(p)), main: winKey(axEl(p.app, 'AXMainWindow')) };
+      // 채팅 창이 다른 화면 공간에 있다(사용자가 다른 앱을 전체 화면으로 쓰는 중) — 부른 쪽이 아무것도 건드리지 않고 기다린다
+      if (!out.front) out.otherSpace = onOtherSpace(p);
       out.quiet = Math.round(quietSeconds() * 10) / 10;
       if (out.front && a1) {
         // 사용자가 이 카톡을 쓰는 중이다 — 지금 초점이 있는 창이 보내려는 방의 창인지 알려 준다(그 방이면 부른 쪽이 기다린다)

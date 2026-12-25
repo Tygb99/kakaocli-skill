@@ -191,6 +191,24 @@ function setVisible(pid, on) {
   return appHidden(pid) !== on;
 }
 
+// 이 카톡의 채팅 창이 지금 보이는 화면 공간에 하나도 없는가 — 사용자가 다른 앱을 전체 화면으로 쓰는 중 등(SKILL.md §8-6).
+// 2026-12-12 실측: 다른 앱이 전체 화면인 동안 카톡 접근성 창 목록(AXWindows)은 0개였고, 화면 밖까지 담는
+// 창 목록(CGWindowList)에는 채팅 창이 그대로 있었다. 그걸 「창이 닫혔다」로 보면 창 열기가 메뉴 「창 → 채팅」만 누르고 실패하며 다음 앞 창까지 바꾼다.
+// 숨긴 앱도 접근성 창이 사라지므로(§8-6 「해 봤지만 안 되는 것」) 빼고, 본창(「카카오톡」)·안쪽 창(「Window」)도 센다 — 본창만 닫아 둔
+// 카톡도 접근성 창이 0개일 수 있는데 그때는 예전처럼 열어야 한다. 채팅 창 제목을 못 읽으면(화면 기록 권한 없음) false.
+// axCount: AXWindows 개수(못 읽었으면 null), cgWindows: CGWindowListCopyWindowInfo(화면 밖 포함) 항목들.
+function otherSpaceFrom(hidden, axCount, cgWindows, pid) {
+  if (hidden || axCount !== 0) return false;
+  const chats = cgWindows.filter((w) => w.kCGWindowOwnerPID === pid && w.kCGWindowLayer === 0 && w.kCGWindowName
+    && ['카카오톡', 'Window'].indexOf(w.kCGWindowName) < 0);
+  return chats.length > 0 && !chats.some((w) => w.kCGWindowIsOnscreen);
+}
+function onOtherSpace(p) {
+  const ax = axList(p.app, 'AXWindows');
+  const ws = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListExcludeDesktopElements, 0))) || [];
+  return otherSpaceFrom(appHidden(p.pid), ax ? ax.length : null, ws, p.pid);
+}
+
 function appWindows(p) { return axArr(p.app, 'AXWindows'); }
 function winTitle(w) { return axStr(w, 'AXTitle') || ''; }
 function winIdent(w) { return axStr(w, 'AXIdentifier') || ''; }
