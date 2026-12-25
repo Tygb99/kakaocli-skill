@@ -7,7 +7,7 @@
 > **남는 위험은 사람이 직접 보내도 걸리는 기준이다.** 짧은 시간에 같은 글을 여러 방·여러 사람에게 많이 보내면 스팸으로 제한될 수 있다. 이 스킬에는 자동 반복 전송이 없고, 기본이 미리보기다(실제 전송은 `--send`). 사진 받기(`extract-photos.py`)는 앱이 받아 둔 서명 주소로 카톡 그림 서버(kakaocdn)에서 그림을 GET으로 받는다 — 메시지 서버가 아니라 그림 파일 주소다.
 > 대화에는 상대방의 개인정보(이름·메시지·사진)가 들어 있다. 필요한 만큼만 읽고, 밖으로 옮기거나 공개할 때 주의한다.
 
-macOS 카카오톡 데스크톱의 로컬 DB를 [kakaocli](https://github.com/silver-flight-group/kakaocli)로 읽고, 키보드·마우스 없이 손쉬운 사용(접근성)으로 채팅 창을 열고 글·사진·파일·답장·멘션을 보내는 에이전트 스킬이다. 앱 활성화·다른 앱 창 올리기·클립보드는 쓰지 않고, 카톡 창은 보던 창 아래에서 열려 조작된다(창을 새로 여는 일은 키 입력이 15초 멎은 뒤에만 — SKILL.md §8-6). 본문은 [`SKILL.md`](SKILL.md).
+macOS 카카오톡 데스크톱의 로컬 DB를 [kakaocli](https://github.com/silver-flight-group/kakaocli)로 읽고, 키보드·마우스 없이 손쉬운 사용(접근성)으로 채팅 창을 열고 글·사진·파일·답장·멘션을 보내는 에이전트 스킬이다. 앱 활성화·다른 앱 창 올리기·클립보드는 쓰지 않고, 카톡 창은 보던 창 아래에서 열려 조작된다(SKILL.md §8-6). 본문은 [`SKILL.md`](SKILL.md).
 
 이 스킬을 어떻게 만들었고, 내 AI 에이전트 도리가 자기 카톡 계정으로 지내며 무엇에 막히고 어떻게 고쳤는지는 블로그 글 [「도리가 카톡을 쓰면서 배운 것」](https://yongjjang.tygb99.com/blog/kakaocli-agent/)에 적었다.
 
@@ -37,6 +37,9 @@ git clone https://github.com/Tygb99/kakaocli-skill.git ~/skills/kakaocli-skill
 ln -s ~/skills/kakaocli-skill ~/.claude/skills/kakaocli-skill     # Claude Code. 다른 에이전트는 그 에이전트의 스킬 폴더(예: ~/.agents/skills/)
 ```
 
+- **화면 키보드를 안 쓰면 누름 기록 프로그램(`kakao-click-watch`)은 필요 없다.** 기본 설정 그대로 쓴다.
+- 맥의 손쉬운 사용 「화면 키보드」로 글자를 치는 사람만 [references/onscreen-keyboard.md](references/onscreen-keyboard.md)를 보고 계정 설정 `"osk": true`(계정 설정을 안 쓰면 환경변수 `KAKAO_OSK=1`)와 누름 기록기를 켠다.
+- 설치 확인: `python3 -m unittest discover -s tests`(카톡을 건드리지 않는다).
 - 에이전트를 새로 시작해야 스킬 목록에 나타난다. 「카톡 검색해줘」처럼 말했을 때 `kakaocli-skill`을 읽으면 설치된 것이다.
 - SKILL.md의 `scripts/...` 명령은 이 폴더(`~/skills/kakaocli-skill`)에서 실행한다.
 - 예전 이름 `kakaocli-auth`로 설치했다면: 폴더를 `kakaocli-skill`로 옮기고, 스킬 폴더의 `kakaocli-auth` 링크를 지운 뒤 위 `ln -s`로 다시 건다. 스크립트에 옛 경로(`.../kakaocli-auth/scripts`)를 적어 둔 곳도 바꾼다.
@@ -59,7 +62,20 @@ ln -s ~/skills/kakaocli-skill ~/.claude/skills/kakaocli-skill     # Claude Code.
 | `kakao-notice-ui.js` | 그 방의 공지 읽기(`kakao-send.py --notice`) |
 | `kakao-reply-ui.js` | 글 하나에 답장·댓글(`kakao-send.py --reply-to`) |
 | `kakao-mention-ui.js` | 진짜 멘션 칩(`kakao-send.py --mention`·`--mention-user`) |
+| `kakao-ime-watch.py` | 입력기 조합 기록기 — 사람이 치던 한글이 끊기지 않게 「전송」을 기다린다(보통 키보드에도 필요, SKILL.md §8-9) |
+| `kakao_click.py` · `kakao-click-watch.swift` · `kakao-click-watch.mm` | **화면 키보드를 쓰는 사람만** — 마지막 누름이 화면 키보드 위였는지 판단하고 적는다(두 기록기 중 하나만) |
 | `extract-photos.py` | 사진 메시지의 원본 URL로 받아 방·발신자·시각 붙이기 |
+
+## references/
+
+에이전트가 필요할 때만 여는 문서다.
+
+| 파일 | 여는 때 |
+|---|---|
+| `onscreen-keyboard.md` | 화면 키보드로 글자를 치는 맥에 설치할 때 |
+| `send-details.md` | 보내기가 멈춘 까닭을 찾거나 화면 스크립트를 고칠 때 |
+| `window-behavior.md` | 카톡 창이 화면을 가렸거나 초점을 다룰 때 |
+| `unsupported.md` | 없는 기능(오픈채팅 나가기·들어가기, 이모티콘)을 만들 때 |
 
 ## 출처
 
