@@ -21,6 +21,36 @@ function loadAx() {
   (0, eval)(ObjC.unwrap(src));
 }
 
+// 같은 앱의 다른 방에서만 키·클릭 휴지 대신 현재 조합을 본다. 앞 방 글 자체는 읽지 않는다.
+function textBeforePress(p, target, unchanged) {
+  const start = Date.now();
+  const deadline = start + Math.min(1000, Number(envGet('KAKAO_IME_WAIT') || 90) * 1000);
+  const result = (why, recheck) => ({ ok: !why && !recheck, why, recheck, waitMs: Date.now() - start });
+  let checkedBackground = false;
+  while (true) {
+    if (!unchanged()) return result('', 'BOX_CHANGED_BEFORE_SEND');
+    if (envGet('KAKAO_IME_GATE') === '0') return result('');
+    if (!appIsFront(p.pid)) {
+      if (checkedBackground) return result('');
+      const q = waitImeQuiet();
+      if (!q.ok) return q;
+      checkedBackground = true;
+      continue;
+    }
+    checkedBackground = false;
+    const front = focusedWindow(p);
+    if (!front || axSame(front, target)) return result('', 'USER_IN_ROOM');
+    const el = axEl(p.app, 'AXFocusedUIElement');
+    const recent = imeBlocker(true);
+    const range = el && axNumbers(el, 'AXTextInputMarkedRange', 4, 2);
+    if (!recent && !(range && range[1] > 0)) return result('');
+    const left = deadline - Date.now();
+    // 같은 앱의 짧은 보호에는 IME_BUSY 재시도(최대 네 번)를 적용하지 않는다.
+    if (left <= 0) return { ...result(''), timedOut: true };
+    delay(Math.min(20, left) / 1000);
+  }
+}
+
 function run(argv) {
   const [title, file, mode] = argv;
   let phase = 'start';
@@ -110,13 +140,15 @@ function run(argv) {
     // 사용자가 다른 앱에서 글자를 조합하는 중이면 누르지 않는다(kakao-ax.js waitImeQuiet). 못 기다렸으면 넣은 글은 칸에 둔다 —
     // 부른 쪽이 다시 부르면 남은 같은 글(leftover)을 그대로 보내고, 그만두면 clear로 비운다
     // 기다리는 동안 칸의 글이 바뀌었으면(사람이 친 글이 섞였을 수 있다) 누르지도 지우지도 않는다
-    const press = pressWhenEnabled(btn, 3, true, () => (boxText(f.box) === norm(msg) ? '' : 'BOX_CHANGED_BEFORE_SEND'));
+    const press = pressWhenEnabled(btn, 3, true, {
+      beforePress: () => textBeforePress(p, f.w, () => boxText(f.box) === norm(msg))
+    });
     if (!press.pressed && press.recheck) return JSON.stringify({ ok: false, step: press.recheck });
     if (!press.pressed && press.ime) return JSON.stringify({ ok: false, step: 'IME_BUSY', why: press.ime.why, imeWaitMs: press.ime.waitMs });
     if (!press.pressed) return JSON.stringify({ ok: false, step: 'SEND_BUTTON_OFF', waitMs: press.waitMs, boxLen: wipe(f.box) });
     delay(0.5);
     const after = boxText(f.box);
-    return JSON.stringify({ ok: true, step: 'PRESSED', boxAfter: after === null ? -1 : after.length, waitMs: press.waitMs, imeWaitMs: press.ime.waitMs, leftover });
+    return JSON.stringify({ ok: true, step: 'PRESSED', boxAfter: after === null ? -1 : after.length, waitMs: press.waitMs, imeWaitMs: press.ime.waitMs, imeTimedOut: !!press.ime.timedOut, leftover });
   } catch (e) {
     return JSON.stringify({ ok: false, step: 'AX_ERROR', phase, err: String(e) });
   }

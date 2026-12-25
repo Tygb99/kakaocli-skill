@@ -76,6 +76,12 @@ function pressWhenEnabled(btn, sec, ime, recheck) {
   const on = waitFor(() => axVal(btn, 'AXEnabled') !== false, Math.ceil(sec / 0.05), 0.05);
   const waitMs = Date.now() - t0;
   if (!on) return { pressed: false, waitMs };
+  // 일반 글은 원고 대조와 앞 방 조합 검사를 한 묶음으로 실행한다.
+  if (ime && recheck && recheck.beforePress) {
+    const q = recheck.beforePress();
+    if (!q.ok) return { pressed: false, waitMs, ime: q, recheck: q.recheck };
+    return { pressed: true, code: axPress(btn), waitMs, ime: q };
+  }
   const q = ime ? waitImeQuiet() : null;
   if (q && !q.ok) return { pressed: false, waitMs, ime: q };
   const bad = recheck ? recheck() : '';
@@ -92,11 +98,15 @@ function pressWhenEnabled(btn, sec, ime, recheck) {
 // 조합 확정 0.044초 뒤에 「마지막 키 뒤 0.8초」를 통과했다). 그래서 기록기가 적은 마지막 입력기 기록 시각(t — 입력기가 실제로 처리한 때)도 본다.
 var IME_SETTLE = 2;
 var IME_BLIND = 60;
-function imeBlocker() {
+function imeBlocker(markedOnly) {
   const idle = Math.min($.CGEventSourceSecondsSinceLastEventType(0, 10), $.CGEventSourceSecondsSinceLastEventType(0, 1));
   const path = envGet('KAKAO_IME_STATE') || ObjC.unwrap($.NSHomeDirectory()) + '/.cache/kakaocli-skill/ime.json';
   let st = null;
   try { st = JSON.parse(ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null))); } catch (e) { st = null; }
+  if (markedOnly) {
+    const age = st && Date.now() - Number(st.t) * 1000;
+    return st && st.ev === 'Setting marked text' && age >= 0 && age < 300 ? 'COMPOSING' : '';
+  }
   if (!st || Date.now() / 1000 - Number(st.beat || 0) > 3) return idle >= IME_BLIND ? '' : 'NO_WATCH';
   if (st.composing !== false) return 'COMPOSING';
   return idle >= IME_SETTLE && Date.now() / 1000 - Number(st.t || 0) >= IME_SETTLE ? '' : 'TYPING';
@@ -126,7 +136,10 @@ function axNumbers(el, attr, type, count) {
   const view = new DataView(new ArrayBuffer(8 * count));
   for (let i = 0; i < 8 * count; i++) view.setUint8(i, bin.charCodeAt(i) & 255);
   const out = [];
-  for (let i = 0; i < count; i++) out.push(view.getFloat64(8 * i, true));
+  // CFRange(4)의 길이는 실수가 아닌 64비트 정수다.
+  for (let i = 0; i < count; i++) out.push(type === 4
+    ? view.getUint32(8 * i, true) + 4294967296 * view.getInt32(8 * i + 4, true)
+    : view.getFloat64(8 * i, true));
   return out;
 }
 function axPos(el) { return axNumbers(el, 'AXPosition', 1, 2); }
