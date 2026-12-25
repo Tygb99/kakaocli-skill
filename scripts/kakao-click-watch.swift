@@ -91,10 +91,13 @@ var panels: [[Double]] = []
 var blind = false
 
 func writeState() {
-  let state: [String: Any] = ["v": 1, "pid": Int(ProcessInfo.processInfo.processIdentifier), "start": started, "blind": blind,
-                              "beat": Date().timeIntervalSince1970, "panels": panels, "click": click ?? NSNull()]
-  guard let data = try? JSONSerialization.data(withJSONObject: state) else { return }
-  try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)
+  // 이 무한 루프에는 앱의 이벤트 루프가 없다. 매번 JSON 작성기와 버퍼를 비운다.
+  autoreleasepool {
+    let state: [String: Any] = ["v": 1, "pid": Int(ProcessInfo.processInfo.processIdentifier), "start": started, "blind": blind,
+                                "beat": Date().timeIntervalSince1970, "panels": panels, "click": click ?? NSNull()]
+    guard let data = try? JSONSerialization.data(withJSONObject: state) else { return }
+    try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)
+  }
 }
 
 func appendLog(_ rec: [String: Any]) {
@@ -153,7 +156,7 @@ while true {
     rec["key"] = (since(.keyDown) * 10).rounded() / 10
     rec["lag"] = (idle * 100).rounded() / 100
     if blind { rec["blind"] = true }
-    appendLog(rec)
+    autoreleasepool { appendLog(rec) }
   }
   lastIdle = idle
   if Date().timeIntervalSince(lastBeat) >= beatSec {
