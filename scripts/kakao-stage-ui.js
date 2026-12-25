@@ -149,17 +149,29 @@ function chatWindows(p, title) { return windowsTitled(p, title).filter((w) => wi
 const norm = (x) => String(x || '').replace(/\r\n?/g, '\n').trim();
 
 // 채팅 창 대화 표를 한 번 훑어 줄마다 {areas: 말풍선 글, texts: 글자칸(이름·시각), btns: 단추 설명}으로. 표가 없으면 [].
+function rowOf(cells) {
+  const els = [].concat.apply([], cells.map((c) => c.els));
+  return { areas: els.filter((e) => e.role === 'AXTextArea').map((e) => e.value), texts: els.filter((e) => e.role === 'AXStaticText').map((e) => e.value),
+    btns: els.filter((e) => e.role === 'AXButton').map((e) => e.desc) };
+}
 function chatRows(w) {
   const ct = chatTable(w);
-  if (!ct) return [];
-  return tableCells(ct.table).map((cells) => {
-    const els = [].concat.apply([], cells.map((c) => c.els));
-    return { areas: els.filter((e) => e.role === 'AXTextArea').map((e) => e.value), texts: els.filter((e) => e.role === 'AXStaticText').map((e) => e.value),
-      btns: els.filter((e) => e.role === 'AXButton').map((e) => e.desc) };
-  });
+  return ct ? tableCells(ct.table).map(rowOf) : [];
 }
-// 그 창의 대화에 이 글과 똑같은 글자 글 말풍선이 있는가(입장 안내·날짜 줄이 끼어도 되게 마지막 줄만 보지 않는다)
-function hasText(rows, want) { return rows.some((r) => r.areas.some((v) => v && norm(v) === want)); }
+// 그 창의 대화에 이 글과 똑같은 글자 글 말풍선이 있는가(입장 안내·날짜 줄이 끼어도 되게 마지막 줄만 보지 않는다).
+// 찾는 글은 그 방의 최근 글이라 끝 줄부터 읽다가 찾으면 멈춘다 — 늘 열어 둔 바쁜 방 창은 다 읽으면 30초가 넘는다(2026-12-12 실측).
+// 못 찾으면 다 읽은 줄들(chatRows와 같은 꼴·순서)을 rows로 돌려줘 readMarks가 다시 읽지 않게 한다.
+function findText(w, want) {
+  const ct = chatTable(w);
+  const all = ct ? axArr(ct.table, 'AXRows') : [];
+  const rows = [];
+  for (let i = all.length - 1; i >= 0; i--) {
+    const r = rowOf(rowCells(all[i]));
+    if (want && r.areas.some((v) => v && norm(v) === want)) return { hit: true, rows: null };
+    rows.unshift(r);
+  }
+  return { hit: false, rows };
+}
 // 창에 보이는, 방을 가를 수 있는 표시(2026-12-08 실측 — 카톡 26.10). DB 값은 kakao_engine.room_marks가 같은 꼴로 만든다.
 //   kind: 머리글 단추 — 「페이스톡」(보통 1:1) normal, 「댓글」(오픈채팅·오픈프로필 1:1) open, 「채팅방 서랍」(나와의 채팅) self, 없으면 null.
 //   members: 「대화상대 N명」 단추. names: 프로필 단추가 있는 말풍선 줄의 보낸 사람 이름.
@@ -245,8 +257,7 @@ function run(argv) {
         const want = norm(spec.text);
         const match = [];
         for (const w of wins) {
-          const rows = chatRows(w);
-          const hit = !!want && hasText(rows, want);
+          const { hit, rows } = findText(w, want);
           const why = judge(Object.assign({ text: hit }, hit || !spec.room ? { names: [], times: [] } : readMarks(w, rows)), spec);
           if (why) { match.push(w); out.why = why; }
         }

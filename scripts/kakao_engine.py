@@ -187,16 +187,44 @@ def front_pid() -> int:
     return _asn_pid(_lsappinfo('front'))
 
 
+OSA_TIMES_MAX = 1_000_000   # osa-times.log가 이보다 크면 .1로 밀어 둔다
+
+
+def osa_times_path() -> str:
+    return os.path.join(_expand(DEFAULT_STATE), 'osa-times.log')
+
+
+def _osa_time(script: str, args: tuple[str, ...], sec: float, res: dict[str, Any]) -> None:
+    """화면 스크립트 한 번이 걸린 시간을 osa-times.log에 한 줄 남긴다 — 보내기가 느렸을 때 어느 단계였는지 나중에 가린다
+    (2026-12-12 답장 연습+보내기 220초를 출력만으로는 나눌 수 없었다). 창 제목·글·경로는 적지 않고 모드 말만 적는다."""
+    mode = next((a for a in args if re.fullmatch(r'[a-z][a-z_-]{1,15}', a)), '')
+    line = {'t': round(time.time(), 2), 'bundle': os.environ.get('KAKAO_BUNDLE_ID', ''), 'script': script, 'mode': mode,
+            'sec': round(sec, 2), 'step': res.get('step'), 'ok': res.get('ok')}
+    path = osa_times_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.exists(path) and os.path.getsize(path) > OSA_TIMES_MAX:
+            os.replace(path, path + '.1')
+        with open(path, 'a', encoding='utf-8') as fh:
+            fh.write(json.dumps(line, ensure_ascii=False) + '\n')
+    except OSError:
+        pass  # 시간 기록을 못 남겨도 보내기는 계속한다
+
+
 def osa(script: str, *args: str, timeout: int = 90) -> dict[str, Any]:
+    t0 = time.monotonic()
     try:
         r = subprocess.run(['osascript', '-l', 'JavaScript', os.path.join(HERE, script), *args],
                            capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return {'ok': False, 'step': 'UI_TIMEOUT'}
-    try:
-        return json.loads(r.stdout.strip().splitlines()[-1])
-    except (IndexError, json.JSONDecodeError):
-        return {'ok': False, 'step': 'UI_ERROR', 'stderr': r.stderr[:200]}
+        res: dict[str, Any] = {'ok': False, 'step': 'UI_TIMEOUT'}
+    else:
+        try:
+            res = json.loads(r.stdout.strip().splitlines()[-1])
+        except (IndexError, json.JSONDecodeError):
+            res = {'ok': False, 'step': 'UI_ERROR', 'stderr': r.stderr[:200]}
+    _osa_time(script, args, time.monotonic() - t0, res)
+    return res
 
 
 def target_pid(prof: Profile, pid: int = 0) -> int:

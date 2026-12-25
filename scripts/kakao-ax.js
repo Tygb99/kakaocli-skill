@@ -250,13 +250,16 @@ function chatTable(w) {
   const table = area && axKids(area, 'AXTable')[0];
   return table ? { area, table, bar: axKids(area, 'AXScrollBar')[0] || null } : null;
 }
-// 표·목록을 한 번 훑어 줄마다 칸들 [{cell, els: [{el, role, value, desc}]}]을 읽는다. 말풍선·시각·단추를 한 번에 다 얻는다.
-function tableCells(table) {
-  return axArr(table, 'AXRows').map((row) => axKids(row).map((cell) => ({ cell, els: axKids(cell).map((el) => {
+// 표의 줄 하나를 칸들 [{cell, els: [{el, role, value, desc}]}]로 읽는다. 말풍선·시각·단추를 한 번에 다 얻는다.
+// 줄 하나에 수십 ms가 든다 — 늘 열어 둔 바쁜 방 창은 1,279줄을 다 읽는 데 40.8초가 걸렸다(2026-12-12 실측). 필요한 만큼만 부른다.
+function rowCells(row) {
+  return axKids(row).map((cell) => ({ cell, els: axKids(cell).map((el) => {
     const [role, value, desc] = axMany(el, ['AXRole', 'AXValue', 'AXDescription']);
     return { el, role, value, desc };
-  }) })));
+  }) }));
 }
+// 표·목록을 한 번 훑어 줄마다 rowCells를 읽는다.
+function tableCells(table) { return axArr(table, 'AXRows').map(rowCells); }
 // 돋보기로 여는 검색 칸(본창의 방 검색, 채팅 창의 대화 내 검색). 없으면 null.
 // 이 칸은 접근성 「설명」이 비어 있고 종류가 검색 칸(AXSearchField, 종류 이름 「텍스트 필드 검색」)이다 — 2026-12-09 실측.
 // 예전 System Events의 description은 설명이 없으면 종류 이름을 돌려줘서 「검색」이 든 설명으로 찾을 수 있었다.

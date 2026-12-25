@@ -144,23 +144,39 @@ function run(argv) {
     const sigEq = (t, s) => (s === 'M' ? t.k === 'M' : (t.k === 'T' && String(s).startsWith('T:') && textEq(t.v, String(s).slice(2))));
     // 표의 행을 글(T)·사진/동영상/파일(M)로 읽는다 — 날짜 줄 등 둘 다 아닌 행은 뺀다(DB 쪽도 같은 기준으로 뺐다).
     // el: 메뉴를 열 요소(글은 그 글칸, 사진·동영상·파일은 글칸이 없어 행의 칸), path: 표 안 자리(줄·칸·글칸 차례 — 다시 읽었을 때 같은 자리인지 견준다)
+    const itemOf = (cells, i) => {
+      let it = null;
+      cells.forEach((c, ci) => {
+        let j = 0;
+        for (const e of c.els) { if (e.role !== 'AXTextArea') continue; if (!it) it = { k: 'T', v: norm(e.value), el: e.el, path: [i, ci, j] }; j++; }
+      });
+      if (!it && needCtx) cells.forEach((c, ci) => { if (!it && c.els.some((e) => e.role === 'AXButton' && e.desc === '공유')) it = { k: 'M', el: c.cell, path: [i, ci] }; });
+      return it;
+    };
     const items = () => {
       const list = [];
-      tableCells(tb).forEach((cells, i) => {
-        let it = null;
-        cells.forEach((c, ci) => {
-          let j = 0;
-          for (const e of c.els) { if (e.role !== 'AXTextArea') continue; if (!it) it = { k: 'T', v: norm(e.value), el: e.el, path: [i, ci, j] }; j++; }
-        });
-        if (!it && needCtx) cells.forEach((c, ci) => { if (!it && c.els.some((e) => e.role === 'AXButton' && e.desc === '공유')) it = { k: 'M', el: c.cell, path: [i, ci] }; });
-        if (it) list.push(it);
-      });
+      axArr(tb, 'AXRows').forEach((row, i) => { const it = itemOf(rowCells(row), i); if (it) list.push(it); });
       return list;
     };
+    const match = (t) => (isMedia ? t.k === 'M' : (t.k === 'T' && t.v === want));
+    // 원글이 그 방에 하나뿐인 글자 글이면(DB로 확인 — needCtx 아님) 끝 줄부터 올라가며 읽고 처음 맞는 줄에서 멈춘다(최대 TAIL줄).
+    // 바쁜 방 창은 늘 열어 두어 줄이 천 줄 넘게 쌓이고 줄마다 수십 ms가 드는데 답장할 글은 대개 방금 글이다
+    // (2026-12-12 실측, 1,279줄 — 전체 훑기 두 번씩에 연습 64초·보내기 78초). 못 찾으면 예전처럼 표 전체를 본다.
+    const TAIL = 150;
+    const fromEnd = () => {
+      const all = axArr(tb, 'AXRows');
+      for (let i = all.length - 1; i >= Math.max(0, all.length - TAIL); i--) {
+        const it = itemOf(rowCells(all[i]), i);
+        if (it && match(it)) return { hits: [it], rows: all.length, fromEnd: all.length - i };
+      }
+      return null;
+    };
     const scan = () => {
+      const near = needCtx ? null : fromEnd();
+      if (near) return near;
       const list = items();
       const cands = [];
-      list.forEach((t, x) => { if (isMedia ? t.k === 'M' : (t.k === 'T' && t.v === want)) cands.push(x); });
+      list.forEach((t, x) => { if (match(t)) cands.push(x); });
       if (!needCtx) return { hits: cands.map((x) => list[x]), rows: list.length };
       // 앞뒤 글 맞추기: 볼 수 있는 앞뒤(최대 5개)가 전부 DB와 같고, 합쳐 2개 이상 맞은 자리만 그 글로 본다
       const ok = []; const scores = [];
@@ -221,6 +237,7 @@ function run(argv) {
       s = scan();
     }
     out.rows = s.rows; out.pages = pages; out.hitCount = s.hits.length;
+    if (s.fromEnd) out.fromEnd = s.fromEnd;
     if (needCtx) out.ctx = { cands: s.cands, scores: s.scores };
     if (!s.hits.length) return done({ step: 'TARGET_NOT_ON_SCREEN' });
     if (s.hits.length > 1) return done({ step: 'TARGET_AMBIGUOUS', hits: paths(s.hits) });
