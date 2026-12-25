@@ -13,7 +13,8 @@ kakao-send.py가 이 모듈을 쓴다. 한 맥에서 카톡 앱을 둘(본 계�
               "lock_file": "...", "dedupe_file": "...", "dedupe_prefix": "kakao-<이름>",   따로 정하고 싶을 때만
               "keep_open": false,                            true면 이번에 연 채팅 창을 닫지 않고 열어 둔다(다음부터 창을 새로 열 일이 없다)
               "agent_only": false,                           true = 사람이 직접 쓰지 않는 계정. 헷갈리는 창(이름이 같은 방의 창)을 엔진이 닫아도 되고,
-                                                             보낸 뒤에는 앱을 숨겨 둔다(창이 사용자 화면에 남지 않게 — 보낼 때만 잠깐 보인다)
+                                                             보낸 뒤 앱을 숨기지 않고 뒤에 보이는 채로 둔다. 보던 창을 덮어 어쩔 수 없이
+                                                             숨겼으면 아무 창도 덮지 않을 때 뒤로 되돌린다(rest_loop)
               "front_open": true,                             false면 사용자가 이 카톡을 앞에 두고 쓰는 중일 때 닫힌 다른 방 창을 열지 않고 기다린다(FRONT_OPEN 끔,
                                                              열려 있는 창에 글만 넣는 FRONT_SAFE는 그대로)
               "front_borrow": false,                         true면 사용자가 이 카톡을 앞에 두고 쓰는 중에도 사진·파일·답장·멘션·공지·창만 열기를
@@ -329,6 +330,71 @@ def wait_not_front(pid: int, wait: float) -> bool:
     return True
 
 
+REST_WAIT_SEC = 6 * 3600.0
+
+
+def rest_later(prof: Profile) -> None:
+    """보던 창을 덮어 숨긴 카톡을 뒤에 보이게 되돌리는 일을 따로 도는 프로세스(이 파일 --rest)에 맡긴다. 보내기는 기다리지 않는다."""
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), '--rest', prof.name], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def rest_ready() -> bool:
+    """지금 숨긴 카톡을 보여도 맨 앞 앱 창 아래에 놓일 만한가. Dock의 덮개 창을 지나 다른 앱이 받은 누름(through)도 해 본다 —
+    위로 가면 rest가 바로 다시 숨긴다."""
+    risk = click.raise_risk()
+    return not risk['risky'] or bool(risk.get('through'))
+
+
+def rest_loop(prof: Profile, wait: float = REST_WAIT_SEC) -> str:
+    """숨겨진 카톡을, 보여도 아무 창도 덮지 않을 때까지 기다렸다 뒤에 보이게 한다(kakao-stage-ui.js rest). 끝 단계 이름을 돌려준다.
+    마지막 누름이 화면 키보드 같은 떠 있는 판 위면 보이는 순간 맨 위로 가므로 보통 창을 누를 때까지 기다린다. 보내기와 겹치지 않게 같은 잠금을 쓴다."""
+    if not target_pid(prof):
+        return 'APP_NOT_RUNNING'
+    deadline = time.time() + wait
+    bounced, gap = 0, 5.0
+    while time.time() < deadline:
+        pause = 1.0
+        if rest_ready():
+            try:
+                with send_lock(prof):
+                    # 잠금을 기다리는 동안 화면 키보드를 눌렀을 수 있다
+                    step = '' if not rest_ready() else str(osa('kakao-stage-ui.js', 'rest', timeout=20).get('step'))
+            except TimeoutError:
+                step = ''
+            if step in ('RESTED', 'VISIBLE', 'APP_IS_FRONT', 'NO_APP'):
+                return step
+            if step == 'BOUNCED':
+                # 계산과 다르게 놓였다 — 깜빡임이 되풀이되지 않게 세 번까지만 한다
+                bounced += 1
+                if bounced == 3:
+                    return step
+                pause = 60.0
+            elif step:
+                # 지금 보이면 다른 창을 덮는다 — 창 배치가 바뀌기를 기다린다(다시 보는 간격은 60초까지 늘린다)
+                pause, gap = gap, min(gap * 2, 60.0)
+        time.sleep(pause)
+    return 'REST_TIMEOUT'
+
+
+def rest_main(name: str) -> int:
+    """한 계정에 하나만 기다린다. 먼저 돌던 것이 막 끝나는 참일 수 있어 5초까지 자리를 기다려 본다. 결과는 osa-times.log의 mode rest 줄에 남는다."""
+    prof = load_profile(name)
+    with open(prof.lock_file + '.rest', 'a') as lk:
+        for _ in range(25):
+            try:
+                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(0.2)
+        else:
+            print('ALREADY_WAITING')
+            return 0
+        step = rest_loop(prof)
+    print(step)
+    return 0 if step in ('RESTED', 'VISIBLE', 'APP_IS_FRONT') else 1
+
+
 @contextlib.contextmanager
 def send_lock(prof: Profile) -> Iterator[bool]:
     """같은 앱에 보내는 UI 동작을 한 줄로 세운다. 내주는 값: 앞 전송을 기다렸으면 True. 30초 넘게 못 잡으면 TimeoutError."""
@@ -602,3 +668,9 @@ def find_rooms(prof: Profile, key: str, me: int, word: str, limit: int = 20) -> 
                        f"OR coalesce(u.nickName,'') LIKE {w} OR coalesce(u.friendNickName,'') LIKE {w} OR coalesce(u.displayName,'') LIKE {w} "
                        f"GROUP BY c.chatId ORDER BY max(coalesce(c.lastUpdatedAt,0)) DESC LIMIT {int(limit)}")
     return [room_info(prof, key, me, int(r[0])) for r in rows]
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 3 or sys.argv[1] != '--rest':
+        sys.exit('사용: kakao_engine.py --rest <프로필>')
+    sys.exit(rest_main(sys.argv[2]))

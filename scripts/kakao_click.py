@@ -19,6 +19,8 @@
        OSK_HOVER(포인터가 화면 키보드 판 위) |
        UNKNOWN(누름·키 시각을 못 잼 — 위로 간다고 본다) | ""(아래로 간다)
   src: rec(기록기가 그 누름을 적어 두었다) | guess(짐작만)
+  through: PANEL_CLICK인데 누름을 실제로 받은 것은 다른 앱이다. Dock이 화면 전체를 덮는 창을 띄워 둔 동안에는 보통 창을 눌러도 맨 위 창이
+    Dock으로 적힌다(기록에서 한 앱이 받은 누름의 절반쯤이 그랬다). 위로 가는지는 재지 않아 risky는 그대로 둔다.
   click·key: 마지막 왼쪽 누름·키 누름 뒤 초. 키 내용과 누른 자리의 화면은 읽지 않는다.
 """
 from __future__ import annotations
@@ -112,7 +114,8 @@ def raise_risk() -> dict[str, Any]:
     if (known and rec.get('osk')) or abs(key - click) <= PAIR:
         return {**out, 'risky': True, 'why': 'OSK_CLICK'}
     if known and (rec.get('panel') or rec.get('dock')):
-        return {**out, 'risky': True, 'why': 'PANEL_CLICK'}
+        through = not rec.get('panel') and rec.get('recv') not in (None, '', 'Dock')
+        return {**out, 'risky': True, 'why': 'PANEL_CLICK', 'through': through}
     if alive:
         at = pointer()
         if at and any(x <= at[0] < x + w and y <= at[1] < y + h for x, y, w, h in st.get('panels') or []):

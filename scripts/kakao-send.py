@@ -45,7 +45,7 @@
                 화면 키보드 판 위면(그때는 뒤 앱의 창이 보던 창 위로 간다 — kakao_click.py) 보통 창을 누를 때까지 이 초(기본 10,
                 한 번 실행을 통틀어)만 기다려 본다. 위험이 남고 입력 중이면 키·화면 키보드 누름이 4초 멎기를 추가로 최대 5초
                 기다린 뒤 진행한다(RAISE_RISK 줄). 창이 보던 창을 가리면 조작이 끝나는 즉시
-                카톡을 숨긴다(COVER_HIDDEN 줄). 숨긴 카톡은 엔진이 스스로 다시 보이지 않는다 — 다음 보내기 때 잠깐 보였다 다시 숨긴다.
+                카톡을 숨긴다(COVER_HIDDEN 줄). 사람이 쓰는 계정이면 숨긴 채 두고, 에이전트 전용 계정이면 아무 창도 덮지 않을 때 뒤로 되돌린다.
                 이미 뒤에 열려 있는 창에 글을 보내는 일은 창을 앞으로 내지 않아 기다리지 않는다.
   --quiet-gate: 사용자가 대상 카톡을 직접 쓰는 중에 다른 방 창을 여는 일(FRONT_OPEN)은 마지막 키 입력 뒤 이 초(기본 15)가 지났을 때만
                 한다 — 열기가 잠깐 초점을 가져가 치던 글이 엉뚱한 곳으로 갈 수 있다. --quiet-wait초(기본 120)까지 기다리고,
@@ -60,12 +60,13 @@
 카톡 창이 보던 창을 가리는 시간을 줄인다(kakao-stage-ui.js 머리말에 실측): 카톡을 앞으로 띄우지 않고, 클립보드를 쓰지 않고,
   다른 앱 창을 건드리지 않고, 창을 옮기거나 최소화하지 않는다. 뒤 앱이 창을 앞으로 내면(새 창·시트·메뉴·숨겼다 보이기) 그 창은
   사용자의 마지막 누름이 보통 창이었으면 보던 창 바로 아래에, 화면 키보드 판 위였으면 보던 창 위에 놓인다. 위에 놓일 때는 잠깐
-  기다려 보고(--raise-wait) 그래도 진행하되, 가리면 조작이 끝나는 즉시 카톡을 숨긴다. 숨겨져 있던 카톡과 사람이 직접 쓰지 않는
-  계정(프로필 agent_only)의 카톡은 보낼 때만 잠깐 보이고 끝나면 다시 숨긴다 — 다시 보인 창은 맨 앞 앱 창 바로 아래에 놓여, 맨 앞이
-  작은 창이면 보던 다른 창을 덮고, 다른 앱의 창을 맨 뒤로 보내는 길은 없다.
+  기다려 보고(--raise-wait) 그래도 진행하되, 가리면 조작이 끝나는 즉시 카톡을 숨긴다. 숨겨져 있던 카톡은 보낼 때만
+  잠깐 보이고 끝나면 다시 숨긴다 — 다시 보인 창은 맨 앞 앱 창 바로 아래에 놓여, 맨 앞이 작은 창이면 보던 다른 창을 덮고, 다른 앱의 창을
+  맨 뒤로 보내는 길은 없다. 사람이 직접 쓰지 않는 계정(프로필 agent_only)은 끝나도 숨기지 않고 뒤에 둔다. 가려서 숨겼을 때만 따로 도는
+  프로세스가 아무 창도 덮지 않을 때를 기다려 뒤로 되돌린다(kakao_engine.py rest_loop).
   이미 열려 있는 채팅 창에 글을 넣고 보내는 일과 창 닫기는 창을 앞으로 내지 않는다.
   답장의 말풍선 메뉴는 그 창을 잠깐 위로 올린다 — 마지막 누름이 보통 창이면 메뉴를 고른 직후 카톡을 숨겼다 보여 다시 내린다.
-  끝 줄 앞의 STAGE 줄이 정리 결과다(CLEAR·LOWERED, 가려서 숨겨 두었으면 HIDDEN_COVERED, 늘 숨겨 두는 경우는 REHIDDEN).
+  끝 줄 앞의 STAGE 줄이 정리 결과다(CLEAR·LOWERED, 가려서 숨겨 두었으면 HIDDEN_COVERED, 숨겨져 있던 앱을 다시 숨겼으면 REHIDDEN).
   대상 카톡이 꺼져 있으면 뒤에서 숨긴 채 켠다(프로필에 app이 있을 때, --no-launch면 켜지 않는다).
   대상 카톡이 맨 앞 앱이면(사용자가 그 카톡을 쓰는 중) 다른 방에는 글만 넣는다(FRONT_SAFE). 그 방 창이 닫혀 있으면 키 입력이
   멎었을 때 열고, 연 뒤 사용자가 쓰던 창과 입력칸으로 초점을 돌려놓은 것을 확인한 뒤에만 보낸다(FRONT_OPEN, 못 돌리면
@@ -351,7 +352,7 @@ def cover() -> None:
     """화면 조작이 끝나고 DB를 기다리기 전에 부른다. 이번 실행이 창을 앞으로 냈으면 지금 보던 창을 가리는지 보고(위로 가는 때를
     미리 다 알지 못한다 — 2026-12-08 11:10 Dock을 누른 뒤에도 위로 갔다), 가렸으면
     내린다: 마지막 누름이 보통 창으로 바뀌었으면 숨겼다 바로 보이고, 아니면 숨겨 둔다 — 그때 바로 보이면 다시 위로 온다
-    (2026-12-08 00:31 두 번). 숨겨 둔 앱은 같은 실행의 다음 조작 앞에서만 uncover()가 다시 보인다. 실행이 끝난 뒤에는 다시 보이지 않는다."""
+    (2026-12-08 실측). 숨겨 둔 앱은 같은 실행의 다음 조작 앞에서만 uncover()가 다시 보인다. 실행이 끝난 뒤에는 에이전트 전용 계정만 E.rest_later가 되돌린다."""
     if RUN.get('ducked') or not RUN.get('raised'):
         return
     res = osa('kakao-stage-ui.js', 'duck', '0' if E.raise_risk() else '1', timeout=20)
@@ -749,12 +750,14 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
         # 숨겨진 앱을 보이거나 최소화된 본창을 펴면 창이 다시 놓인다
         low_gate(a, '숨겨진 카톡 보이기')
         emit(json.dumps(osa('kakao-stage-ui.js', 'show', timeout=30), ensure_ascii=False))
-    # 끝나면 앱을 숨기는 경우: 숨겨져 있던 앱(사람이 숨겼든 앞 실행이 보던 창을 가려 숨겼든), 그리고 사람이 직접 쓰지 않는 계정(agent_only)은 늘.
+    # 끝나면 앱을 숨기는 경우: 사람이 쓰는 계정에서 숨겨져 있던 앱(사람이 숨겼든 앞 실행이 보던 창을 가려 숨겼든).
     # 카톡 창은 보이는 순간 맨 앞 앱 창 바로 아래에 놓인다 — 맨 앞이 작은 창이면 사용자가 보던 다른 창을 덮고(2026-12-08 10:50 — 맨 앞이
     # 시스템 설정일 때 다시 보여 카톡 창 6개가 디스코드 위에 깔렸다), 맨 앞 창을 옮기면 그 뒤에서 드러난다. 다른 앱의 창을 맨 뒤로 보내는
     # 길은 없어(접근성 동작은 앞으로 올리기뿐이다) 숨겨 두는 것이 「맨 뒤」에 가장 가깝다(사용자 10:55 「맨앞창 바로뒤 말고 맨뒤로」).
-    # 그래서 가려서 숨긴 앱을 엔진이 스스로 다시 보이지 않는다. 화면 스크립트는 그사이 사용자가 이 카톡을 앞에 꺼내 쓰고 있으면 숨기지 않는다
-    rehide = (bool(prep.get('hidden')) and not launched) or prof.agent_only
+    # 그래서 사람이 쓰는 계정에서 가려서 숨긴 앱은 엔진이 스스로 다시 보이지 않는다. 화면 스크립트는 그사이 사용자가 이 카톡을 앞에 꺼내 쓰고 있으면 숨기지 않는다
+    # 사람이 직접 쓰지 않는 계정(agent_only)은 숨기지 않고 뒤에 둔다(2026-12-25). 창을 앞으로 낸 실행이 보던 창을
+    # 덮은 채 끝날 때만 숨기고, 덮지 않을 때 E.rest_later가 뒤로 되돌린다.
+    rehide = '2' if prof.agent_only else '1' if prep.get('hidden') and not launched else '0'
     # 「항상 위에 유지」가 켜진 방의 창은 열어 두지 않는다 — 열어 둔 채 앱이 다시 보이면 그 창만 사용자가 보던 창 위에 남는다
     # (2026-12-08 20:25 에이전트 계정의 한 1:1 방 창이 디스코드 위에 떠 있었다 — 그 방은 10-27에 「항상 위에 유지」가 켜졌다)
     keep = (prof.keep_open or a.keep_open or a.open_only) and not getattr(a, 'always_on_top', False)
@@ -809,9 +812,12 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
                 # 올라온 창은 같은 finish가 겹침을 풀어 치운다
                 RUN['restore_wait'] = E.wait_low(max(float(RUN.get('low_until') or 0) - time.time(), 0))
             # 숨겼다 바로 보이기는 마지막 누름이 보통 창일 때만 창을 아래로 내린다 — 아니면 화면 스크립트가 숨겨 두기만 한다
-            fin = osa('kakao-stage-ui.js', 'finish', a.window, '1' if close_now else '0', '1' if rehide else '0',
+            fin = osa('kakao-stage-ui.js', 'finish', a.window, '1' if close_now else '0', rehide,
                       '1' if close_list else '0', '0' if E.raise_risk() else '1',
-                      *([json.dumps(prior, ensure_ascii=False)] if prior else []), timeout=30)
+                      *([json.dumps(prior, ensure_ascii=False)] if prior else []),
+                      *(['', str(prep.get('spill') or 0)] if prof.agent_only and RUN.get('raised') else []), timeout=30)
+        if prof.agent_only and fin.get('step') == 'HIDDEN_COVERED':
+            E.rest_later(prof)
         note = {**fin, 'prep': {k: prep.get(k) for k in ('hidden', 'mainMin', 'covered') if prep.get(k)}}
         flush_held(*front_win_lines(fin.get('restore') if prior else None), 'STAGE ' + json.dumps(note, ensure_ascii=False))
 
