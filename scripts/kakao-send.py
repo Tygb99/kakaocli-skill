@@ -138,11 +138,11 @@ def emit(*parts: object) -> None:
             _held.append(line)
 
 
-def flush_held(before_last: str = '') -> None:
-    if before_last:
-        OUT.insert(max(len(OUT) - 1, 0), before_last)
+def flush_held(*before_last: str) -> None:
+    for line in before_last:
+        OUT.insert(max(len(OUT) - 1, 0), line)
         if cli_mode:
-            print(before_last, flush=True)
+            print(line, flush=True)
     if cli_mode and _held:
         print(_held.pop(), flush=True)
 
@@ -772,15 +772,50 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
         os.environ.pop('KAKAO_FRONT_OPEN', None)
         close_now = a.window in OPENED and (stray or not keep)
         close_list = '' in OPENED and (stray or not keep)
+        prior = front_prior(prep)
         if RUN.get('ducked'):
-            # 조작 뒤 보던 창을 가려 숨겨 둔 채다 — 숨긴 앱의 창은 닫을 수 없어, 이번에 연 창이 열린 채(숨겨진 채) 남는다
+            # 조작 뒤 보던 창을 가려 숨겨 둔 채다 — 숨긴 앱의 창은 닫을 수 없어, 이번에 연 창이 열린 채(숨겨진 채) 남는다.
+            # 다음 앞 창도 되돌리지 못한다(숨긴 앱의 창은 접근성 트리에서 사라진다 — SKILL.md §8-6 「해 봤지만 안 되는 것」)
             fin: dict[str, Any] = {'ok': True, 'step': 'HIDDEN_COVERED', 'left_open': int(close_now) + int(close_list)}
+            if prior:
+                fin['restore'] = {'step': 'HIDDEN', 'want': (prior.get('focus') or prior.get('main') or {}).get('title')}
         else:
+            if prior:
+                # 주 창을 바꾸는 일도 창을 앞으로 낼 수 있다 — 이번 실행의 남은 --raise-wait만큼만 보통 창 누름을 기다려 보고 진행한다.
+                # 올라온 창은 같은 finish가 겹침을 풀어 치운다
+                RUN['restore_wait'] = E.wait_low(max(float(RUN.get('low_until') or 0) - time.time(), 0))
             # 숨겼다 바로 보이기는 마지막 누름이 보통 창일 때만 창을 아래로 내린다 — 아니면 화면 스크립트가 숨겨 두기만 한다
             fin = osa('kakao-stage-ui.js', 'finish', a.window, '1' if close_now else '0', '1' if rehide else '0',
-                      '1' if close_list else '0', '0' if E.raise_risk() else '1', timeout=30)
+                      '1' if close_list else '0', '0' if E.raise_risk() else '1',
+                      *([json.dumps(prior, ensure_ascii=False)] if prior else []), timeout=30)
         note = {**fin, 'prep': {k: prep.get(k) for k in ('hidden', 'mainMin', 'covered') if prep.get(k)}}
-        flush_held('STAGE ' + json.dumps(note, ensure_ascii=False))
+        flush_held(*front_win_lines(fin.get('restore') if prior else None), 'STAGE ' + json.dumps(note, ensure_ascii=False))
+
+
+def front_prior(prep: dict[str, Any]) -> dict[str, Any] | None:
+    """보낸 뒤 그 카톡의 「다음 앞 창」을 되돌릴 창(kakao-stage-ui.js prep의 prior, finish의 여섯째 인자). 되돌리지 않으면 None.
+
+    엔진이 뒤에서 본창 목록 줄을 고르고 창을 열고 시트·메뉴를 쓰면 카톡의 AXFocusedWindow·AXMainWindow가 사용자가 마지막에 쓰던 창에서 엔진이
+    다룬 창으로 바뀌어 남고, 사용자가 Dock으로 카톡을 꺼내면 그 창에 초점이 간다(2026-12-12 확인 시험 — SKILL.md §8-6).
+    그래서 카톡이 뒤에 있던 실행이 창을 앞으로 내는 일(low_gate — 창 열기·시트·답장 메뉴·멘션·공지)을 했으면 끝날 때 되돌린다.
+    열려 있는 창에 글만 넣는 실행은 다음 앞 창을 바꾸지 않아 되돌릴 것이 없다. 시작 때 카톡이 앞이었거나(사용자가 쓰는 중 — FRONT_SAFE·
+    FRONT_OPEN·FRONT_BORROW가 쓰던 창을 따로 돌려놓는다) 실행 도중 빌려 쓰기로 바뀌었거나 사람이 안 쓰는 계정이거나 프로필
+    restore_front가 꺼져 있으면 하지 않는다."""
+    if not prof.restore_front or prof.agent_only or prep.get('front') or RUN.get('borrow') or not RUN.get('raised'):
+        return None
+    prior = prep.get('prior')
+    return prior if isinstance(prior, dict) and (prior.get('focus') or prior.get('main')) else None
+
+
+def front_win_lines(res: Any) -> list[str]:
+    """되돌리기 결과 줄(끝 줄 바로 앞, STAGE 줄 위). 되돌리지 않았으면 빈 목록."""
+    if not isinstance(res, dict):
+        return []
+    step, want = res.get('step'), res.get('want')
+    if step in ('RESTORED', 'ALREADY'):
+        return [f'FRONT_WIN {step} 「{want}」 — 다음에 이 카톡을 꺼내면 보내기 전 창에 초점이 간다']
+    return [f"FRONT_WIN_NOT_RESTORED {step} 「{want}」 — 다음 앞 창은 「{res.get('focus') or res.get('main') or '?'}」. "
+            '이 카톡을 Dock으로 꺼내면 그 창에 초점이 갈 수 있다']
 
 
 def front_plan(prep: dict[str, object], a: argparse.Namespace) -> str:

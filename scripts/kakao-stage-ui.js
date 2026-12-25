@@ -12,13 +12,16 @@
 //                               초점을 돌려놓을 창은 kakao-open-ui.js가 초점을 가져가기 직전에 다시 읽는다),
 //                               hidden: 앱이 숨겨져 있음, mainMin: 본창이 최소화돼 있음,
 //                               open: 그 채팅 창이 열려 있음, covered: 지금 보던 창 위에 겹쳐 있는 카톡 창 수.
+//                               prior: 대상 카톡이 뒤에 있을 때 그 카톡의 「다음 앞 창」 {focus, main} — AXFocusedWindow·AXMainWindow 각각
+//                               {id(화면 창 번호), title, frame}. finish가 보낸 뒤 이 창으로 되돌린다(restoreFront).
 //  show                       : 숨겨진 앱을 보이게 하고 최소화된 본창을 편다(둘 다 창을 다시 놓는 동작이다 — 놓이는 자리는 아래 근거).
 //  closeall <창 제목>          : 그 제목의 채팅 창을 모두 닫는다(이름이 같은 방이 둘일 때). {ok, closed}
 //  duck <lower 0|1>           : 화면 조작 한 단계가 끝난 직후. 카톡 창이 보던 창 위에 겹쳐 있으면 내린다: lower=1(마지막 누름이 보통 창)이면
 //                               앱을 숨겼다 바로 보여 아래로 내리고, lower=0이거나 그래도 겹쳐 있으면 앱을 숨겨 둔다.
 //                               {ok, step: CLEAR|LOWERED|HIDDEN_COVERED|STILL_COVERED(숨기지 못함)|APP_IS_FRONT, covered}
-//  finish <창 제목> <close 0|1> <rehide 0|1> <list 0|1> <lower 0|1>
+//  finish <창 제목> <close 0|1> <rehide 0|1> <list 0|1> <lower 0|1> [prior JSON]
 //                             : 보낸 뒤. close=1이면 그 채팅 창을, list=1이면 오픈프로필 대화 목록 창(제목 없는 표 창)을 닫는다.
+//                               prior(prep이 준 값)를 주면 창을 닫은 뒤 그 카톡의 「다음 앞 창」을 그 창으로 되돌린다(restore — restoreFront).
 //                               rehide=1이면 앱을 다시 숨긴다(REHIDDEN — 그사이 사용자가 이 카톡을 앞에 두고 쓰면 숨기지 않는다).
 //                               아니면 duck과 같이 겹침을 푼다.
 // 근거(2026-12-08 실측, SKILL.md §8-6 — 손쉬운 사용 화면 키보드로 입력하는 맥, 복제한 카톡 앱의 창과 시험용 창, 초당 20~60번 창 순서 기록):
@@ -92,6 +95,52 @@ function uncover(pid, canLower, out) {
   return out.hidden ? 'HIDDEN_COVERED' : 'STILL_COVERED';
 }
 
+// 창 번호(화면 창 목록 CGWindowList의 번호와 같다 — 2026-12-12 카톡 창 4개에서 대조). 못 읽으면 null.
+var winIdBound = false;
+function winId(w) {
+  if (!winIdBound) { ObjC.bindFunction('_AXUIElementGetWindow', ['int', ['id', 'void *']]); winIdBound = true; }
+  const d = $.NSMutableData.dataWithLength(4);
+  if ($._AXUIElementGetWindow(w, d.mutableBytes) !== 0) return null;
+  const b = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(d, $.NSISOLatin1StringEncoding));
+  let n = 0;
+  for (let i = 3; i >= 0; i--) n = n * 256 + (b.charCodeAt(i) & 255);
+  return n;
+}
+function winKey(w) { return w ? { id: winId(w), title: winTitle(w), frame: axFrame(w) } : null; }
+// 적어 둔 창(winKey)을 지금 창들 가운데서 찾는다 — 번호를 읽었으면 번호로, 못 읽었으면 제목·자리·크기로. 없으면(닫혔으면) null.
+function findWin(p, key) {
+  const same = (w) => (key.id !== null && key.id !== undefined ? winId(w) === key.id
+    : nfc(winTitle(w)) === nfc(key.title) && JSON.stringify(axFrame(w)) === JSON.stringify(key.frame));
+  return appWindows(p).find(same) || null;
+}
+
+// 보낸 뒤 그 카톡의 「다음 앞 창」(AXFocusedWindow·AXMainWindow)을 보내기 전 창(prior.focus, 없으면 prior.main)으로 되돌린다(SKILL.md §8-6).
+// 엔진이 뒤에서 본창 목록 줄을 고르고 창을 열고 시트를 쓰면 이 두 값이 엔진이 다룬 창으로 바뀌어 남고, 사용자가 Dock으로 카톡을 꺼내면
+// 그 창에 초점이 간다(2026-12-12 확인 시험). 카톡 안 창 차례만 바꾸고 다른 앱은 건드리지 않는다.
+// 이미 주 창인 창에는 AXMain을 다시 넣지 않는다(다시 넣자 앞 앱 위로 올라온 적이 있다). 주 창으로 만들어도 초점 창이 안 따라오면 AXFocused를 넣는다.
+// 그사이 사용자가 이 카톡을 앞에 꺼냈으면(APP_IS_FRONT — 사용자가 고른 창이다) 숨겨져 있으면(HIDDEN) 건드리지 않는다.
+// 돌려주는 값 {step: RESTORED|ALREADY|NOT_RESTORED|GONE|NO_PRIOR|APP_IS_FRONT|HIDDEN, want, focus, main, covered}.
+function restoreFront(p, prior) {
+  const key = prior.focus || prior.main;
+  const r = { want: key ? key.title : null };
+  if (!key) return Object.assign(r, { step: 'NO_PRIOR' });
+  if (appIsFront(p.pid)) return Object.assign(r, { step: 'APP_IS_FRONT' });
+  if (appHidden(p.pid)) return Object.assign(r, { step: 'HIDDEN' });
+  const w = findWin(p, key);
+  if (!w) return Object.assign(r, { step: 'GONE' });
+  const now = () => ({ f: focusedWindow(p), m: axEl(p.app, 'AXMainWindow') });
+  const back = () => { const n = now(); return axSame(n.f, w) && axSame(n.m, w); };
+  let step = 'ALREADY';
+  if (!back()) {
+    if (!isMainWin(w)) r.mainSet = axSet(w, 'AXMain', true);
+    waitFor(back, 10, 0.05);
+    if (!back()) { r.focusSet = axSet(w, 'AXFocused', true); waitFor(back, 10, 0.05); }
+    step = back() ? 'RESTORED' : 'NOT_RESTORED';
+  }
+  const n = now();
+  return Object.assign(r, { step, focus: n.f ? winTitle(n.f) : null, main: n.m ? winTitle(n.m) : null, covered: covering(p.pid) });
+}
+
 function minimized(w) { return axVal(w, 'AXMinimized') === true; }
 function chatWindows(p, title) { return windowsTitled(p, title).filter((w) => winIdent(w) !== 'Main Window'); }
 const norm = (x) => String(x || '').replace(/\r\n?/g, '\n').trim();
@@ -159,7 +208,7 @@ function judge(read, spec) {
 }
 
 function run(argv) {
-  const [mode, a1, a2, a3, a4, a5] = argv;
+  const [mode, a1, a2, a3, a4, a5, a6] = argv;
   const out = { ok: false, step: '' };
   const done = (o) => JSON.stringify(Object.assign(out, o));
   let p;
@@ -208,6 +257,8 @@ function run(argv) {
         }
       }
       out.covered = out.front ? 0 : covering(pid);
+      // 뒤에 있는 카톡이면 지금 「다음 앞 창」을 적어 둔다 — 보낸 뒤 finish가 되돌린다
+      if (!out.front) out.prior = { focus: winKey(focusedWindow(p)), main: winKey(axEl(p.app, 'AXMainWindow')) };
       out.quiet = Math.round(quietSeconds() * 10) / 10;
       if (out.front && a1) {
         // 사용자가 이 카톡을 쓰는 중이다 — 지금 초점이 있는 창이 보내려는 방의 창인지 알려 준다(그 방이면 부른 쪽이 기다린다)
@@ -251,6 +302,8 @@ function run(argv) {
           if (isList && closeWindow(w)) { out.listClosed = (out.listClosed || 0) + 1; delay(0.25); }
         }
       }
+      // 엔진이 연 창을 닫은 다음에 되돌린다(닫으면 다음 앞 창이 또 바뀐다). 되돌리다 창이 보던 창 위로 오면 아래 숨기기·겹침 풀기가 치운다
+      if (a6) out.restore = restoreFront(p, JSON.parse(a6));
       if (a3 === '1') {
         // 그사이 사용자가 이 카톡을 앞으로 꺼내 쓰고 있으면 숨기지 않는다
         if (appIsFront(pid)) return done({ ok: true, step: 'APP_IS_FRONT' });

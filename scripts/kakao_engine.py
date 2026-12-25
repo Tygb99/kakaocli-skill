@@ -18,6 +18,8 @@ kakao-send.py가 이 모듈을 쓴다. 한 맥에서 카톡 앱을 둘(본 계�
                                                              열려 있는 창에 글만 넣는 FRONT_SAFE는 그대로)
               "front_borrow": false,                         true면 사용자가 이 카톡을 앞에 두고 쓰는 중에도 사진·파일·답장·멘션·공지·창만 열기를
                                                              초점을 잠깐 빌려 하고 돌려놓는다(kakao-send.py FRONT_BORROW). false면 사용자가 카톡을 떠날 때까지 기다린다
+              "restore_front": true,                         뒤에서 창을 다룬 뒤 그 카톡의 「다음 앞 창」을 보내기 전 창으로 되돌린다(kakao-send.py FRONT_WIN).
+                                                             false면 되돌리지 않는다. agent_only 계정은 사람이 쓰던 창이 없어 이 값과 상관없이 되돌리지 않는다
               "send_guard": ""}}                             보내기 검사 파이썬 파일. 있으면 보내기(미리보기·--dry-run·--send) 직전에 그 파일의 check(info)를 부르고,
                                                              빈 글이 아닌 값을 돌려주면 보내지 않는다(guard_check — 끝 줄 BLOCKED_<값>, 종료 코드 4).
                                                              그 계정만의 규칙(예: 단체방에는 주인이 부른 때만)을 스킬 밖에 둔다
@@ -76,6 +78,7 @@ class Profile:
     front_borrow: bool = False
     front_open: bool = True
     send_guard: str = ''
+    restore_front: bool = True
 
     def env(self, name: str) -> str:
         """env 파일(있으면)에서 먼저, 없으면 환경변수·KAKAO_ENV_FILE에서 값을 읽는다."""
@@ -133,7 +136,7 @@ def load_profile(name: str = '') -> Profile:
         dedupe_prefix=raw.get('dedupe_prefix') or f'kakao-{label}',
         keep_open=bool(raw.get('keep_open', False)), agent_only=bool(raw.get('agent_only', False)),
         front_borrow=bool(raw.get('front_borrow', False)), front_open=bool(raw.get('front_open', True)),
-        send_guard=_expand(raw.get('send_guard', '')))
+        send_guard=_expand(raw.get('send_guard', '')), restore_front=bool(raw.get('restore_front', True)))
 
 
 def guard_check(prof: Profile, info: dict[str, Any]) -> str:
