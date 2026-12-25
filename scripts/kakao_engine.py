@@ -452,7 +452,10 @@ def room_info(prof: Profile, key: str, me: int, chat_id: int) -> dict[str, Any]:
         elif typ == 3 and member:
             info['title'] = name_of(member, link) or info['title']
     elif member:
-        info.update(kind='direct', title=name_of(member))
+        # 보통 1:1의 목록 줄·창 제목은 내가 저장한 친구 이름(friendNickName)이 있으면 그것이다 — 상대가 정한 이름(nickName)이 아니다
+        # (2026-12-17: 저장한 이름과 상대가 정한 이름이 다른 방을 상대 이름으로 찾다 NOT_IN_LIST)
+        saved = prof.q(key, f"SELECT coalesce(friendNickName,'') FROM NTUser WHERE userId={member} AND coalesce(linkId,0)=0 LIMIT 1")
+        info.update(kind='direct', title=(str(saved[0][0]) if saved else '') or name_of(member))
     twin_ids: set[int] = set()
     if info['title']:
         # 창 제목이 같은 방이 또 있는가(이름이 같은 오픈채팅방, 같은 사람과의 보통 1:1과 오픈프로필 1:1 등) — 있으면 창 제목만으로는 못 가린다
