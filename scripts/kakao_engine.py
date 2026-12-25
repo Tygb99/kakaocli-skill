@@ -13,18 +13,22 @@ kakao-send.py가 이 모듈을 쓴다. 한 맥에서 카톡 앱을 둘(본 계�
               "lock_file": "...", "dedupe_file": "...", "dedupe_prefix": "kakao-<이름>",   따로 정하고 싶을 때만
               "keep_open": false,                            true면 이번에 연 채팅 창을 닫지 않고 열어 둔다(다음부터 창을 새로 열 일이 없다)
               "agent_only": false,                           true = 사람이 직접 쓰지 않는 계정. 헷갈리는 창(이름이 같은 방의 창)을 엔진이 닫아도 되고,
-                                                             보낸 뒤 앱을 숨기지 않고 뒤에 보이는 채로 둔다. 보던 창을 덮어 어쩔 수 없이
-                                                             숨겼으면 아무 창도 덮지 않을 때 뒤로 되돌린다(rest_loop)
+                                                             앱을 어떤 때에도 숨기지 않고 뒤에 보이는 채로 둔다. 창을 앞으로 내는 일 앞에서는
+                                                             보통 창 누름을 더 오래 기다린다(AGENT_RAISE_WAIT_SEC)
               "front_open": true,                             false면 사용자가 이 카톡을 앞에 두고 쓰는 중일 때 닫힌 다른 방 창을 열지 않고 기다린다(FRONT_OPEN 끔,
                                                              열려 있는 창에 글만 넣는 FRONT_SAFE는 그대로)
               "front_borrow": false,                         true면 사용자가 이 카톡을 앞에 두고 쓰는 중에도 사진·파일·답장·멘션·공지·창만 열기를
                                                              초점을 잠깐 빌려 하고 돌려놓는다(kakao-send.py FRONT_BORROW). false면 사용자가 카톡을 떠날 때까지 기다린다
               "restore_front": true,                         뒤에서 창을 다룬 뒤 그 카톡의 「다음 앞 창」을 보내기 전 창으로 되돌린다(kakao-send.py FRONT_WIN).
                                                              false면 되돌리지 않는다. agent_only 계정은 사람이 쓰던 창이 없어 이 값과 상관없이 되돌리지 않는다
+              "osk": false,                                  true = 사용자가 맥의 손쉬운 사용 「화면 키보드」로 글자를 친다. 창을 앞으로 내기 전에 마지막 누름이 화면
+                                                             키보드 위였는지 보고 기다린다(kakao_click.py, references/onscreen-keyboard.md).
+                                                             꺼져 있으면 보지도 기다리지도 않고, kakao_click.py와 누름 기록기가 없어도 된다
               "send_guard": ""}}                             보내기 검사 파이썬 파일. 있으면 보내기(미리보기·--dry-run·--send) 직전에 그 파일의 check(info)를 부르고,
                                                              빈 글이 아닌 값을 돌려주면 보내지 않는다(guard_check — 끝 줄 BLOCKED_<값>, 종료 코드 4).
                                                              그 계정만의 규칙(예: 단체방에는 주인이 부른 때만)을 스킬 밖에 둔다
 프로필을 안 쓰면(이름 없음) 예전처럼 환경변수 KAKAO_BUNDLE_ID·KAKAO_PID·KAKAO_DB_KEY·KAKAO_DB_PATH·KAKAO_USER_ID·KAKAO_ENV_FILE을 쓴다.
+프로필에 osk가 없으면 환경변수 KAKAO_OSK=1일 때만 켠다.
 열쇠는 어디에도 출력하지 않는다.
 """
 from __future__ import annotations
@@ -48,12 +52,27 @@ from typing import Any, Callable, Iterator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import kakao_click as click  # noqa: E402
 import kakao_db  # noqa: E402
+
+click: Any
+try:
+    import kakao_click as click  # noqa: E402
+except ModuleNotFoundError:
+    click = None   # 화면 키보드 설정(osk)을 켰을 때만 있어야 한다
 
 DEFAULT_BUNDLE = 'com.kakao.KakaoTalkMac'
 DEFAULT_STATE = '~/.cache/kakaocli-skill'
 SEND_LOCK_WAIT_SEC = 30.0
+# 창을 앞으로 내기 전에 사용자가 보통 창을 누르기를 기다려 보는 초(한 실행 전체). 사람이 안 쓰는 계정은 올라온 창을 숨겨 내리지 않아
+# 사용자가 보통 창을 누를 때까지 가린 채 남으므로 더 기다린다. 2026-12-19~25 그 계정이 위험한 때에 시작한 일 24번 가운데 보통 창을 누를
+# 때까지 10초 안은 4번, 30초 안은 11번, 45초 안은 18번, 60초 안은 20번이었다.
+RAISE_WAIT_SEC = 10.0
+AGENT_RAISE_WAIT_SEC = 45.0
+# 사람이 안 쓰는 계정의 사진·파일은 급하지 않다고 보고 잠금 밖에서 더 기다린다. 2026-12-18~25 누름 기록에서 사용자가 화면 키보드를 쓰던 때
+# (표본 8787개) 보통 창을 누를 때까지 45초 안은 53%, 120초 안은 82%, 180초 안은 90%, 300초 안은 96%였다.
+ATTACH_RAISE_WAIT_SEC = 180.0
+OSK_ENV = os.environ.get('KAKAO_OSK') == '1'
+osk_on = OSK_ENV   # 지금 실행의 프로필 osk 값(use_osk가 정한다)
 SEND_DUPLICATE_EXIT = 3
 SEND_BLOCKED_EXIT = 4
 
@@ -80,6 +99,7 @@ class Profile:
     front_open: bool = True
     send_guard: str = ''
     restore_front: bool = True
+    osk: bool = False
 
     def env(self, name: str) -> str:
         """env 파일(있으면)에서 먼저, 없으면 환경변수·KAKAO_ENV_FILE에서 값을 읽는다."""
@@ -137,7 +157,8 @@ def load_profile(name: str = '') -> Profile:
         dedupe_prefix=raw.get('dedupe_prefix') or f'kakao-{label}',
         keep_open=bool(raw.get('keep_open', False)), agent_only=bool(raw.get('agent_only', False)),
         front_borrow=bool(raw.get('front_borrow', False)), front_open=bool(raw.get('front_open', True)),
-        send_guard=_expand(raw.get('send_guard', '')), restore_front=bool(raw.get('restore_front', True)))
+        send_guard=_expand(raw.get('send_guard', '')), restore_front=bool(raw.get('restore_front', True)),
+        osk=bool(raw.get('osk', OSK_ENV)))
 
 
 def guard_check(prof: Profile, info: dict[str, Any]) -> str:
@@ -246,11 +267,11 @@ def target_pid(prof: Profile, pid: int = 0) -> int:
 
 
 def launch(prof: Profile, wait: float = 90.0) -> tuple[int, str]:
-    """꺼져 있는 대상 앱을 뒤에서 숨긴 채 켠다(open -g -j: 앞으로 오지 않고 창도 안 보인다). (PID, 단계)를 돌려준다.
+    """꺼져 있는 대상 앱을 뒤에서 켠다(open -g: 앞으로 오지 않는다). 사람이 쓰는 계정은 숨긴 채 켠다(-j). (PID, 단계)를 돌려준다.
     로그인 화면이면 LOGIN — 비밀번호는 넣지 않는다(사람이 로그인한다)."""
     if not prof.app or not os.path.isdir(prof.app):
         return 0, 'APP_NOT_RUNNING'
-    subprocess.run(['open', '-g', '-j', '-a', prof.app], capture_output=True, text=True, timeout=30)
+    subprocess.run(['open', '-g', *([] if prof.agent_only else ['-j']), '-a', prof.app], capture_output=True, text=True, timeout=30)
     deadline = time.time() + wait
     pid, step = 0, 'LAUNCH_TIMEOUT'
     while time.time() < deadline:
@@ -285,7 +306,8 @@ def quiet_seconds() -> float:
 
 
 def wait_quiet(gate: float, wait: float, *, background: bool = False) -> tuple[bool, float]:
-    """앞에서는 키만, 뒤에서는 가릴 위험이 있는 동안 키와 화면 키보드 누름이 멎기를 기다린다."""
+    """앞에서는 키만, 뒤에서는(background — 화면 키보드 설정을 켰을 때만 부른다) 가릴 위험이 있는 동안 키와 화면 키보드 누름이
+    멎기를 기다린다."""
     def busy() -> bool:
         if not background:
             return quiet_seconds() < gate
@@ -305,21 +327,28 @@ def wait_quiet(gate: float, wait: float, *, background: bool = False) -> tuple[b
     return True, time.time() - t0
 
 
+def use_osk(prof: Profile) -> None:
+    """이번 실행에서 화면 키보드 누름을 볼지 정한다(프로필 osk). 켰는데 판단 파일이 없으면 조용히 끄지 않고 알린다."""
+    global osk_on
+    if prof.osk and click is None:
+        raise RuntimeError(f'OSK_FILE_MISSING 화면 키보드 설정(osk)이 켜져 있는데 {os.path.join(HERE, "kakao_click.py")}가 없다')
+    osk_on = prof.osk
+
+
 def raise_risk() -> str:
-    """지금 창을 앞으로 내면 보던 창 위로 가는 까닭(OSK_CLICK·OSK_HOVER·UNKNOWN). 아래에 놓이면 ''."""
-    return str(click.raise_risk()['why'])
+    """지금 창을 앞으로 내면 보던 창 위로 가는 까닭(OSK_CLICK·PANEL_CLICK·OSK_HOVER·UNKNOWN). 아래에 놓이거나 화면 키보드 설정이 꺼져 있으면 ''."""
+    return str(click.raise_risk()['why']) if osk_on else ''
 
 
 def wait_low(wait: float) -> tuple[str, float]:
     """창을 내도 보던 창 아래에 놓이는 때(마지막 누름이 보통 창)를 wait초까지 기다린다. (끝까지 남은 까닭 또는 '', 기다린 초).
-    못 기다려도 부른 쪽은 진행한다 — 올라온 창은 조작이 끝나는 즉시 숨긴다(kakao-send.py cover)."""
+    못 기다려도 부른 쪽은 진행한다 — 올라온 창을 어떻게 하는지는 kakao-send.py cover."""
     t0 = time.time()
     while True:
         why = raise_risk()
         if not why or time.time() - t0 >= wait:
             return why, time.time() - t0
         time.sleep(0.25)
-
 
 
 
@@ -334,77 +363,14 @@ def wait_not_front(pid: int, wait: float) -> bool:
     return True
 
 
-REST_WAIT_SEC = 6 * 3600.0
-
-
-def rest_later(prof: Profile) -> None:
-    """보던 창을 덮어 숨긴 카톡을 뒤에 보이게 되돌리는 일을 따로 도는 프로세스(이 파일 --rest)에 맡긴다. 보내기는 기다리지 않는다."""
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), '--rest', prof.name], start_new_session=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def rest_ready() -> bool:
-    """지금 숨긴 카톡을 보여도 맨 앞 앱 창 아래에 놓일 만한가. Dock의 덮개 창을 지나 다른 앱이 받은 누름(through)도 해 본다 —
-    위로 가면 rest가 바로 다시 숨긴다."""
-    risk = click.raise_risk()
-    return not risk['risky'] or bool(risk.get('through'))
-
-
-def rest_loop(prof: Profile, wait: float = REST_WAIT_SEC) -> str:
-    """숨겨진 카톡을, 보여도 아무 창도 덮지 않을 때까지 기다렸다 뒤에 보이게 한다(kakao-stage-ui.js rest). 끝 단계 이름을 돌려준다.
-    마지막 누름이 화면 키보드 같은 떠 있는 판 위면 보이는 순간 맨 위로 가므로 보통 창을 누를 때까지 기다린다. 보내기와 겹치지 않게 같은 잠금을 쓴다."""
-    if not target_pid(prof):
-        return 'APP_NOT_RUNNING'
-    deadline = time.time() + wait
-    bounced, gap = 0, 5.0
-    while time.time() < deadline:
-        pause = 1.0
-        if rest_ready():
-            try:
-                with send_lock(prof):
-                    # 잠금을 기다리는 동안 화면 키보드를 눌렀을 수 있다
-                    step = '' if not rest_ready() else str(osa('kakao-stage-ui.js', 'rest', timeout=20).get('step'))
-            except TimeoutError:
-                step = ''
-            if step in ('RESTED', 'VISIBLE', 'APP_IS_FRONT', 'NO_APP'):
-                return step
-            if step == 'BOUNCED':
-                # 계산과 다르게 놓였다 — 깜빡임이 되풀이되지 않게 세 번까지만 한다
-                bounced += 1
-                if bounced == 3:
-                    return step
-                pause = 60.0
-            elif step:
-                # 지금 보이면 다른 창을 덮는다 — 창 배치가 바뀌기를 기다린다(다시 보는 간격은 60초까지 늘린다)
-                pause, gap = gap, min(gap * 2, 60.0)
-        time.sleep(pause)
-    return 'REST_TIMEOUT'
-
-
-def rest_main(name: str) -> int:
-    """한 계정에 하나만 기다린다. 먼저 돌던 것이 막 끝나는 참일 수 있어 5초까지 자리를 기다려 본다. 결과는 osa-times.log의 mode rest 줄에 남는다."""
-    prof = load_profile(name)
-    with open(prof.lock_file + '.rest', 'a') as lk:
-        for _ in range(25):
-            try:
-                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                time.sleep(0.2)
-        else:
-            print('ALREADY_WAITING')
-            return 0
-        step = rest_loop(prof)
-    print(step)
-    return 0 if step in ('RESTED', 'VISIBLE', 'APP_IS_FRONT') else 1
-
-
 @contextlib.contextmanager
 def send_lock(prof: Profile) -> Iterator[bool]:
-    """같은 앱에 보내는 UI 동작을 한 줄로 세운다. 내주는 값: 앞 전송을 기다렸으면 True. 30초 넘게 못 잡으면 TimeoutError."""
+    """같은 앱에 보내는 UI 동작을 한 줄로 세운다. 내주는 값: 앞 전송을 기다렸으면 True. 30초(사람이 안 쓰는 계정은
+    앞 전송이 창을 내기 전에 기다릴 수 있는 만큼 더) 넘게 못 잡으면 TimeoutError."""
+    limit = SEND_LOCK_WAIT_SEC + (AGENT_RAISE_WAIT_SEC if prof.agent_only and prof.osk else 0.0)
     os.makedirs(os.path.dirname(prof.lock_file), exist_ok=True)
     with open(prof.lock_file, 'a') as lk:
-        deadline = time.monotonic() + SEND_LOCK_WAIT_SEC
+        deadline = time.monotonic() + limit
         waited = False
         while True:
             try:
@@ -413,7 +379,7 @@ def send_lock(prof: Profile) -> Iterator[bool]:
             except BlockingIOError:
                 waited = True
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(f'다른 전송이 {SEND_LOCK_WAIT_SEC:.0f}초 넘게 진행 중') from None
+                    raise TimeoutError(f'다른 전송이 {limit:.0f}초 넘게 진행 중') from None
                 time.sleep(0.2)
         try:
             yield waited
@@ -672,9 +638,3 @@ def find_rooms(prof: Profile, key: str, me: int, word: str, limit: int = 20) -> 
                        f"OR coalesce(u.nickName,'') LIKE {w} OR coalesce(u.friendNickName,'') LIKE {w} OR coalesce(u.displayName,'') LIKE {w} "
                        f"GROUP BY c.chatId ORDER BY max(coalesce(c.lastUpdatedAt,0)) DESC LIMIT {int(limit)}")
     return [room_info(prof, key, me, int(r[0])) for r in rows]
-
-
-if __name__ == '__main__':
-    if len(sys.argv) != 3 or sys.argv[1] != '--rest':
-        sys.exit('사용: kakao_engine.py --rest <프로필>')
-    sys.exit(rest_main(sys.argv[2]))

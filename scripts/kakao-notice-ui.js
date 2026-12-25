@@ -72,7 +72,7 @@ function run(argv) {
     const w = same.length > 1 ? (same.find(hasInput) || same[0]) : same[0];
     if (!w) return done({ step: 'WINDOW_NOT_OPEN', title });
     const isMain = () => isMainWin(w);
-    // 이미 주 창이면 AXMain을 다시 넣지 않는다 — 뒤에 있는 앱에서 또 넣으면 그 창이 앞 앱 창 위로 올라올 수 있다(SKILL.md §8-6)
+    // 이미 주 창이면 AXMain을 다시 넣지 않는다 — 뒤에 있는 앱에서 또 넣으면 그 창이 앞 앱 창 위로 올라올 수 있다(references/onscreen-keyboard.md)
     if (!isMain()) axSet(w, 'AXMain', true);
     for (let i = 0; i < 10 && !isMain(); i++) delay(0.1);
     if (!isMain()) return done({ step: 'WINDOW_NOT_MAIN' });

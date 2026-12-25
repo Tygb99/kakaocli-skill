@@ -77,7 +77,7 @@ function run(argv) {
 
   const fail = (o) => { axSet(box, 'AXValue', ''); const left = boxText(box); out.cleared = left === null ? null : left === ''; return done(o); };
 
-  // 이미 주 창이면 AXMain을 다시 넣지 않는다 — 뒤에 있는 앱에서 또 넣으면 그 창이 앞 앱 창 위로 올라올 수 있다(SKILL.md §8-6)
+  // 이미 주 창이면 AXMain을 다시 넣지 않는다 — 뒤에 있는 앱에서 또 넣으면 그 창이 앞 앱 창 위로 올라올 수 있다(references/onscreen-keyboard.md)
   const makeMain = () => {
     if (isMainWin(w)) return true;
     axSet(w, 'AXMain', true);

@@ -212,7 +212,7 @@ function rowReturnOpen(p, main, list, row, title, winName = '카카오톡') {
   const setCode = axSet(row, 'AXSelected', true);
   if (!waitFor(() => axVal(row, 'AXSelected') === true, 10, 0.1)) return { step: setCode === 0 ? 'SELECT_NOT_CONFIRMED' : 'NO_SELECT' };
   // 이미 주 창이면 다시 넣지 않는다 — 뒤에 있는 앱의 이미 주 창인 창에 AXMain을 또 넣자 그 창이 앞 앱 창 위까지 올라온 적이
-  // 두 번 있다(2026-12-07, 어떤 때 그러는지는 가리지 못했다 — SKILL.md §8-6). 주 창이 아닌 창을 주 창으로 만들면 앞 앱 창 바로 아래까지만 왔다.
+  // 두 번 있다(2026-12-07, 어떤 때 그러는지는 가리지 못했다 — references/onscreen-keyboard.md). 주 창이 아닌 창을 주 창으로 만들면 앞 앱 창 바로 아래까지만 왔다.
   if (!isMainWin(main)) axSet(main, 'AXMain', true);
   axSet(list, 'AXFocused', true);
   const focused = () => {

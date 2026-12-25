@@ -1,5 +1,5 @@
 // 카카오톡 창이 사용자가 보던 창을 가리지 않게 준비·정리한다. 대상 카톡 앱의 창만 다루고 다른 앱 창·앞 앱은 건드리지 않는다.
-// 사용: osascript -l JavaScript kakao-stage-ui.js <ready|prep|show|closeall|duck|finish|rest> …
+// 사용: osascript -l JavaScript kakao-stage-ui.js <ready|prep|show|closeall|duck|finish> …
 //  ready                      : 방금 켠 앱을 조작할 수 있는가(본창과 채팅 목록이 있는가). {ok, step: READY|NO_WINDOW|NO_MAIN|NO_LIST}
 //  prep <창 제목> [확인 자료 파일] [close-others]
 //                             : 보내기 전 상태를 읽는다. {ok, front, hidden, mainMin, open, covered, spill(spillIn)}
@@ -24,20 +24,17 @@
 //                             : 보낸 뒤. close=1이면 그 채팅 창을, list=1이면 오픈프로필 대화 목록 창(제목 없는 표 창)을 닫는다.
 //                               prior(prep이 준 값)를 주면 창을 닫은 뒤 그 카톡의 「다음 앞 창」을 그 창으로 되돌린다(restore — restoreFront).
 //                               rehide=1이면 앱을 다시 숨긴다(REHIDDEN — 그사이 사용자가 이 카톡을 앞에 두고 쓰면 숨기지 않는다).
-//                               rehide=2면 숨기지 않고 뒤에 보이는 채로 둔다(에이전트 전용 계정). 보내기 전 spill을 준 실행(창을 앞으로 낸
-//                               실행)만 겹침을 풀고, 그래도 다른 앱 창을 보내기 전보다 많이 덮고 있을 때만 숨긴다(HIDDEN_COVERED).
+//                               rehide=2면 앱을 숨기지도, 덮은 창을 닫지도 않는다(에이전트 전용 계정). 보내기 전
+//                               spill을 준 실행(창을 앞으로 낸 실행)이 다른 앱 창을 보내기 전보다 많이 덮고 있으면 COVERED로 알리기만 한다.
 //                               rehide=0이면 duck과 같이 겹침을 푼다.
-//  rest                       : 숨겨 둔 앱을 뒤에 보이게 되돌린다. 보이면 놓일 자리(맨 앞 앱 창 바로 아래)에서 다른 앱 창을 덮게 되면 그대로
-//                               두고, 보인 뒤에 덮고 있으면 다시 숨긴다. 마지막 누름이 보통 창일 때만 부른다(kakao_engine.rest_loop).
-//                               {ok, step: RESTED|VISIBLE(이미 보임)|APP_IS_FRONT|WOULD_COVER|BOUNCED(보였다 다시 숨김), spill}
-// 근거(2026-12-08 실측, SKILL.md §8-6 — 손쉬운 사용 화면 키보드로 입력하는 맥, 복제한 카톡 앱의 창과 시험용 창, 초당 20~60번 창 순서 기록):
+// 근거(2026-12-08 실측, references/onscreen-keyboard.md — 손쉬운 사용 화면 키보드로 입력하는 맥, 복제한 카톡 앱의 창과 시험용 창, 초당 20~60번 창 순서 기록):
 //   - 뒤에 있는 앱이 창을 앞으로 내면(새 창·시트·숨겼다 보이기·이미 주 창인 창에 AXMain 다시 넣기) 그 창은 사용자의 마지막 왼쪽 누름이
 //     화면 키보드 판 위였으면 보던 창 **위**에, 보통 창이었으면 보던 창 바로 **아래**에 놓인다(시험용 창 위 134번·아래 25번, 카톡 창
 //     올라옴 3번·안 올라옴 20번). 시간이 지나도 그대로이고 보통 창을 한 번 누르면 바뀐다. 2026-12-07의 「마지막 키 입력 뒤 9초 안이면
 //     위」(27건)는 키 입력이 곧 화면 키보드 누름이라 그렇게 보인 것이었다.
 //   - 그래서 숨겼다 바로 보이기는 마지막 누름이 보통 창일 때만 창을 내린다. 화면 키보드 판 위였으면 보이는 순간 다시 위로 온다
-//     (12-08 00:31 두 번) — 그때는 숨겨 둔다(엔진이 스스로 다시 보이지 않는다 — SKILL.md §8-6). 마지막 누름이 어디였는지는
-//     부른 쪽이 kakao_click.py로 판정해 lower 인자로 준다.
+//     (12-08 실측) — 그때는 숨겨 둔다(엔진이 스스로 다시 보이지 않는다 — references/window-behavior.md). 마지막 누름이 어디였는지는
+//     부른 쪽이 kakao_click.py로 판정해 lower 인자로 준다(화면 키보드 설정 osk가 꺼져 있으면 늘 1 — 그래도 겹쳐 있으면 숨겨 둔다).
 //   - 이미 열려 있는 채팅 창에 글을 넣고 보내는 일과 창 닫기는 창을 앞으로 내지 않는다. 맨 위 창을 닫으면 본창이 그 자리로 올라온다.
 //   - 말풍선 메뉴(AXShowMenu)와 본창 최소화 풀기는 창을 위로 올린다. 최소화는 쓰지 않는다.
 //   - 못 쓰는 길: 창을 화면 구석·밖으로 옮기기(사용자가 원하지 않는다 — 조각이 남고 시트가 뜨면 끌려온다), 숨긴 채 조작(창 열기·시트가 안 된다),
@@ -57,22 +54,20 @@ function loadAx() {
   (0, eval)(ObjC.unwrap(src));
 }
 
-// 창 목록(모든 층). 50×50보다 작은 것과 거의 투명한 덮개는 뺀다.
-function windowList(options) {
-  const ws = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(options | $.kCGWindowListExcludeDesktopElements, 0))) || [];
+// 화면에 보이는 창을 앞에서 뒤 순서로(모든 층). 50×50보다 작은 것과 거의 투명한 덮개는 뺀다.
+function stack() {
+  const ws = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0))) || [];
   return ws.filter((w) => w.kCGWindowBounds.Width >= 50 && w.kCGWindowBounds.Height >= 50 && !(w.kCGWindowAlpha < 0.05))
     .map((w) => ({ pid: w.kCGWindowOwnerPID, layer: w.kCGWindowLayer, b: [w.kCGWindowBounds.X, w.kCGWindowBounds.Y, w.kCGWindowBounds.Width, w.kCGWindowBounds.Height].map(Math.round) }));
 }
-// 화면에 보이는 창을 앞에서 뒤 순서로.
-function stack() { return windowList($.kCGWindowListOptionOnScreenOnly); }
 
 function overlap(a, b) {
   return Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
 }
 
 // 사용자가 보던 창 = 대상 앱이 아닌 맨 위 보통 창(층 0) — 맨 앞 앱이 무엇이든 같다(보통 창이 없는 노치 앱·덮개 앱이 앞이어도
-// 그 아래 디스코드 창이 보던 창이다). 그 창보다 위에 있고 겹치는 대상 앱 창의 수를 층과 상관없이 센다 — 방마다 켜는 「항상 위에 유지」
-// 창(층 3)도 가림이다(2026-12-08 20:25 에이전트 계정의 한 1:1 방 창이 디스코드 위에 떠 있었다). 보던 보통 창이 하나도 없으면 0.
+// 그 아래의 보통 창이 보던 창이다). 그 창보다 위에 있고 겹치는 대상 앱 창의 수를 층과 상관없이 센다 — 방마다 켜는 「항상 위에 유지」
+// 창(층 3)도 가림이다(2026-12-08 실측). 보던 보통 창이 하나도 없으면 0.
 function coveringIn(ws, pid) {
   const si = ws.findIndex((w) => w.pid !== pid && w.layer === 0);
   if (si < 0) return 0;
@@ -99,17 +94,6 @@ function spillIn(ws, pid) {
     for (const up of ws.slice(0, i)) if (up.pid !== pid && up.layer < 20) parts = [].concat(...parts.map((p) => cut(p, up.b)));
     return ws.slice(i + 1).some((low) => low.pid !== pid && low.layer === 0 && parts.some((p) => overlap(p, low.b) > 400));
   }).length;
-}
-
-// 숨긴 앱을 지금 보이면 spillIn이 몇이 될까. 보이는 창은 맨 앞 앱의 맨 위 보통 창 바로 아래에 놓인다(위 근거 — 마지막 누름이 보통 창일 때),
-// 「항상 위에 유지」 창(층 1 이상)은 맨 위에 놓인다. 놓일 자리를 모르면 null: 맨 앞 앱에 보통 창이 없거나(덮개 앱이 맨 앞이면 전부 위로 간
-// 적이 있다) 전체 화면이다(전체 화면에서도 위로 간 적이 있다). ws: 지금 보이는 창, mine: 숨은 창.
-function landingSpill(ws, mine, pid, frontPid, screenHeight) {
-  const at = ws.findIndex((w) => w.pid === frontPid && w.layer === 0);
-  if (at < 0 || (ws[at].b[1] <= 0 && ws[at].b[3] >= screenHeight)) return null;
-  const lifted = mine.filter((w) => w.layer > 0);
-  const normal = mine.filter((w) => w.layer <= 0);
-  return spillIn([].concat(lifted, ws.slice(0, at + 1), normal, ws.slice(at + 1)), pid);
 }
 
 // 마지막 키 누름 뒤 지난 초(0 = 로그인 세션 전체, 10 = 키 누름). 키 내용은 읽지 않는다.
@@ -153,7 +137,7 @@ function findWin(p, key) {
   return appWindows(p).find(same) || null;
 }
 
-// 보낸 뒤 그 카톡의 「다음 앞 창」(AXFocusedWindow·AXMainWindow)을 보내기 전 창(prior.focus, 없으면 prior.main)으로 되돌린다(SKILL.md §8-6).
+// 보낸 뒤 그 카톡의 「다음 앞 창」(AXFocusedWindow·AXMainWindow)을 보내기 전 창(prior.focus, 없으면 prior.main)으로 되돌린다(references/window-behavior.md).
 // 엔진이 뒤에서 본창 목록 줄을 고르고 창을 열고 시트를 쓰면 이 두 값이 엔진이 다룬 창으로 바뀌어 남고, 사용자가 Dock으로 카톡을 꺼내면
 // 그 창에 초점이 간다(2026-12-12 확인 시험). 카톡 안 창 차례만 바꾸고 다른 앱은 건드리지 않는다.
 // 이미 주 창인 창에는 AXMain을 다시 넣지 않는다(다시 넣자 앞 앱 위로 올라온 적이 있다). 주 창으로 만들어도 초점 창이 안 따라오면 AXFocused를 넣는다.
@@ -367,34 +351,14 @@ function run(argv) {
       }
       if (a3 === '2') {
         out.spill = spillIn(stack(), pid);
-        const before = Number(a7);
-        // 창을 앞으로 내지 않은 실행이면 덮고 있어도 사용자가 다른 창을 치워 드러난 것이라 그대로 둔다
-        if (!a7 || out.spill <= before) return done({ ok: true, step: appIsFront(pid) ? 'APP_IS_FRONT' : 'CLEAR' });
-        const lowered = uncover(pid, a5 === '1', out);
-        if (lowered === 'CLEAR' || lowered === 'LOWERED') {
-          out.spill = spillIn(stack(), pid);
-          if (out.spill <= before) return done({ ok: true, step: lowered });
-          out.hidden = setVisible(pid, false);
-          return done({ ok: out.hidden, step: out.hidden ? 'HIDDEN_COVERED' : 'STILL_COVERED' });
-        }
-        return done({ ok: lowered !== 'STILL_COVERED', step: lowered });
+        if (appIsFront(pid)) return done({ ok: true, step: 'APP_IS_FRONT' });
+        // 창을 앞으로 내지 않은 실행이면 덮고 있어도 사용자가 다른 창을 치워 드러난 것이다
+        if (!a7 || out.spill <= Number(a7)) return done({ ok: true, step: 'CLEAR' });
+        // 올라온 창은 그대로 둔다 — 사용자가 보통 창을 누르면 그 창이 카톡 위로 온다. 닫지도 숨기지도 않고 뒤로 보내는 길은 없다(references/window-behavior.md)
+        return done({ ok: true, step: 'COVERED' });
       }
       const step = uncover(pid, a5 === '1', out);
       return done({ ok: step !== 'STILL_COVERED', step });
-    }
-    if (mode === 'rest') {
-      if (appIsFront(pid)) return done({ ok: true, step: 'APP_IS_FRONT' });
-      if (!appHidden(pid)) return done({ ok: true, step: 'VISIBLE' });
-      const mine = windowList($.kCGWindowListOptionAll).filter((w) => w.pid === pid);
-      out.spill = landingSpill(stack(), mine, pid, frontPid(), $.NSScreen.mainScreen.frame.size.height);
-      if (out.spill !== 0) return done({ step: 'WOULD_COVER' });
-      setVisible(pid, true);
-      for (let i = 0; i < 6; i++) {
-        out.spill = spillIn(stack(), pid);
-        if (out.spill && !appIsFront(pid)) { setVisible(pid, false); return done({ step: 'BOUNCED' }); }
-        delay(0.05);
-      }
-      return done({ ok: true, step: 'RESTED' });
     }
     return done({ step: 'BAD_MODE' });
   } catch (e) {

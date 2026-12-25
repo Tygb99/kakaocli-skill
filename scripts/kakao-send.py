@@ -41,11 +41,13 @@
                 --reply-to와 같이 쓰면 답장 열기 → 멘션 칩 → 글 순서.
                 --reply-to·--mention은 --file 하나와만 쓴다(사진·파일과 섞지 않는다).
   --again     : 이 방에 이 도구로 마지막에 보낸 글과 글자까지 같아도 일부러 또 보낸다(없으면 SEND_DUPLICATE, 종료 코드 3).
-  --raise-wait: 창을 앞으로 내는 일(채팅 창 열기·사진과 파일 시트·답장 메뉴·멘션·공지 창·숨겨진 앱 보이기) 앞에서, 사용자의 마지막 누름이
+  --raise-wait: 화면 키보드 설정(프로필 osk, 또는 KAKAO_OSK=1)을 켰을 때만 쓴다. 창을 앞으로 내는 일(채팅 창 열기·사진과 파일 시트·답장 메뉴·멘션·공지 창·숨겨진 앱 보이기) 앞에서, 사용자의 마지막 누름이
                 화면 키보드 판 위면(그때는 뒤 앱의 창이 보던 창 위로 간다 — kakao_click.py) 보통 창을 누를 때까지 이 초(기본 10,
-                한 번 실행을 통틀어)만 기다려 본다. 위험이 남고 입력 중이면 키·화면 키보드 누름이 4초 멎기를 추가로 최대 5초
-                기다린 뒤 진행한다(RAISE_RISK 줄). 창이 보던 창을 가리면 조작이 끝나는 즉시
-                카톡을 숨긴다(COVER_HIDDEN 줄). 사람이 쓰는 계정이면 숨긴 채 두고, 에이전트 전용 계정이면 아무 창도 덮지 않을 때 뒤로 되돌린다.
+                에이전트 전용 계정 45, 그 계정의 사진·파일은 180 — kakao_engine.AGENT_RAISE_WAIT_SEC·ATTACH_RAISE_WAIT_SEC,
+                한 번 실행을 통틀어)만 기다려 본다. 180초 기다림은 보내기 잠금 밖이라 그동안 다른 글은 나간다. 급한 사진은 이 값을 줄여 부른다. 위험이 남고 입력 중이면 키·화면 키보드 누름이 4초 멎기를 추가로 최대 5초
+                기다린 뒤 진행한다(RAISE_RISK 줄). 창이 보던 창을 가리면 사람이 쓰는
+                계정은 조작이 끝나는 즉시 카톡을 숨기고(COVER_HIDDEN 줄), 에이전트 전용 계정은
+                숨기지도 닫지도 않고 그대로 둔다(STAGE COVERED).
                 이미 뒤에 열려 있는 창에 글을 보내는 일은 창을 앞으로 내지 않아 기다리지 않는다.
   --quiet-gate: 사용자가 대상 카톡을 직접 쓰는 중에 다른 방 창을 여는 일(FRONT_OPEN)은 마지막 키 입력 뒤 이 초(기본 15)가 지났을 때만
                 한다 — 열기가 잠깐 초점을 가져가 치던 글이 엉뚱한 곳으로 갈 수 있다. --quiet-wait초(기본 120)까지 기다리고,
@@ -60,14 +62,14 @@
 카톡 창이 보던 창을 가리는 시간을 줄인다(kakao-stage-ui.js 머리말에 실측): 카톡을 앞으로 띄우지 않고, 클립보드를 쓰지 않고,
   다른 앱 창을 건드리지 않고, 창을 옮기거나 최소화하지 않는다. 뒤 앱이 창을 앞으로 내면(새 창·시트·메뉴·숨겼다 보이기) 그 창은
   사용자의 마지막 누름이 보통 창이었으면 보던 창 바로 아래에, 화면 키보드 판 위였으면 보던 창 위에 놓인다. 위에 놓일 때는 잠깐
-  기다려 보고(--raise-wait) 그래도 진행하되, 가리면 조작이 끝나는 즉시 카톡을 숨긴다. 숨겨져 있던 카톡은 보낼 때만
+  기다려 보고(--raise-wait) 그래도 진행하되, 가리면 조작이 끝나는 즉시 카톡을 숨긴다(사람이 쓰는 계정). 숨겨져 있던 카톡은 보낼 때만
   잠깐 보이고 끝나면 다시 숨긴다 — 다시 보인 창은 맨 앞 앱 창 바로 아래에 놓여, 맨 앞이 작은 창이면 보던 다른 창을 덮고, 다른 앱의 창을
-  맨 뒤로 보내는 길은 없다. 사람이 직접 쓰지 않는 계정(프로필 agent_only)은 끝나도 숨기지 않고 뒤에 둔다. 가려서 숨겼을 때만 따로 도는
-  프로세스가 아무 창도 덮지 않을 때를 기다려 뒤로 되돌린다(kakao_engine.py rest_loop).
+  맨 뒤로 보내는 길은 없다. 사람이 직접 쓰지 않는 계정(프로필 agent_only)은 어떤 때에도 숨기지 않고, 가려도
+  닫지 않는다 — 사용자가 보던 창을 누르면 그 창이 카톡 위로 온다.
   이미 열려 있는 채팅 창에 글을 넣고 보내는 일과 창 닫기는 창을 앞으로 내지 않는다.
   답장의 말풍선 메뉴는 그 창을 잠깐 위로 올린다 — 마지막 누름이 보통 창이면 메뉴를 고른 직후 카톡을 숨겼다 보여 다시 내린다.
-  끝 줄 앞의 STAGE 줄이 정리 결과다(CLEAR·LOWERED, 가려서 숨겨 두었으면 HIDDEN_COVERED, 숨겨져 있던 앱을 다시 숨겼으면 REHIDDEN).
-  대상 카톡이 꺼져 있으면 뒤에서 숨긴 채 켠다(프로필에 app이 있을 때, --no-launch면 켜지 않는다).
+  끝 줄 앞의 STAGE 줄이 정리 결과다(CLEAR·LOWERED, 에이전트 전용 계정에서 가린 채면 COVERED, 가려서 숨겨 두었으면 HIDDEN_COVERED, 숨겨져 있던 앱을 다시 숨겼으면 REHIDDEN).
+  대상 카톡이 꺼져 있으면 뒤에서 켠다(사람이 쓰는 계정은 숨긴 채. 프로필에 app이 있을 때, --no-launch면 켜지 않는다).
   대상 카톡이 맨 앞 앱이면(사용자가 그 카톡을 쓰는 중) 다른 방에는 글만 넣는다(FRONT_SAFE). 그 방 창이 닫혀 있으면 키 입력이
   멎었을 때 열고, 연 뒤 사용자가 쓰던 창과 입력칸으로 초점을 돌려놓은 것을 확인한 뒤에만 보낸다(FRONT_OPEN, 못 돌리면
   FAIL FRONT_REFOCUS). 쓰던 창은 창 열기 스크립트가 초점을 가져가기 직전에 읽는다 — 기다리는 동안 사용자가 창을 옮겨도 옛 창으로
@@ -95,6 +97,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -254,7 +257,7 @@ def quiet_gate(a: argparse.Namespace, what: str, wait: float | None = None, *, r
         budget = RUN['typing_left'] if isinstance(RUN.get('typing_left'), float) else 5.0
         ok, waited = E.wait_quiet(4.0, budget, background=True)
         RUN['typing_left'] = max(0.0, budget - waited)
-        emit(f'RAISE_RISK {risk} {what}: {RAISE_WHY.get(risk, risk)} — 창이 가리면 조작 직후 내린다',
+        emit(f'RAISE_RISK {risk} {what}: {RAISE_WHY.get(risk, risk)} — ' + ('창이 가려도 닫거나 숨기지 않는다' if prof.agent_only else '창이 가리면 조작 직후 내린다'),
              f'typing_wait={waited:.2f}s capped={int(not ok)}')
         return True
     ok, waited = E.wait_quiet(a.quiet_gate, a.quiet_wait if wait is None else wait)
@@ -266,9 +269,11 @@ def quiet_gate(a: argparse.Namespace, what: str, wait: float | None = None, *, r
 
 
 def low_gate(a: argparse.Namespace, what: str) -> str:
-    """창을 앞으로 내는 일 앞에서 부른다. 사용자의 마지막 누름이 화면 키보드 판 위면 그 창이 보던 창 위로 가므로(SKILL.md §8-6)
+    """창을 앞으로 내는 일 앞에서 부른다. 화면 키보드 설정(osk)이 꺼져 있으면 기다리지 않고 「창을 냈다」만 적어 둔다.
+    사용자의 마지막 누름이 화면 키보드 판 위면 그 창이 보던 창 위로 가므로(references/onscreen-keyboard.md)
     보통 창을 누를 때까지 잠깐 기다려 본다 — 이번 실행을 통틀어 --raise-wait초까지. 못 기다려도 진행한다(돌려주는 값: 남은 까닭,
-    아래에 놓일 때면 ''). 올라온 창은 cover()가 조작이 끝나는 즉시 숨긴다(2026-12-08 사용자 「올라오더라도 바로 내려가게」)."""
+    아래에 놓일 때면 ''). 올라온 창은 cover()가 조작이 끝나는 즉시 숨긴다 —
+    사람이 안 쓰는 계정은 숨기지 않으므로 대신 더 오래 기다린다."""
     if RUN.get('borrow'):
         # 사용자가 이 카톡을 앞에 두고 쓰는 중이다 — 창은 맨 앞 앱 안에서 나오므로 다른 앱 창을 가릴 일이 없다
         return ''
@@ -350,10 +355,11 @@ def restore_focus(a: argparse.Namespace, user: dict[str, Any]) -> dict[str, Any]
 
 def cover() -> None:
     """화면 조작이 끝나고 DB를 기다리기 전에 부른다. 이번 실행이 창을 앞으로 냈으면 지금 보던 창을 가리는지 보고(위로 가는 때를
-    미리 다 알지 못한다 — 2026-12-08 11:10 Dock을 누른 뒤에도 위로 갔다), 가렸으면
+    미리 다 알지 못한다 — Dock을 누른 뒤에도 위로 갔다, 2026-12-08 실측), 가렸으면
     내린다: 마지막 누름이 보통 창으로 바뀌었으면 숨겼다 바로 보이고, 아니면 숨겨 둔다 — 그때 바로 보이면 다시 위로 온다
-    (2026-12-08 실측). 숨겨 둔 앱은 같은 실행의 다음 조작 앞에서만 uncover()가 다시 보인다. 실행이 끝난 뒤에는 에이전트 전용 계정만 E.rest_later가 되돌린다."""
-    if RUN.get('ducked') or not RUN.get('raised'):
+    (2026-12-08 실측). 숨겨 둔 앱은 같은 실행의 다음 조작 앞에서만 uncover()가 다시 보인다.
+    사람이 안 쓰는 계정은 숨기지도 닫지도 않는다."""
+    if prof.agent_only or RUN.get('ducked') or not RUN.get('raised'):
         return
     res = osa('kakao-stage-ui.js', 'duck', '0' if E.raise_risk() else '1', timeout=20)
     if res.get('step') == 'HIDDEN_COVERED':
@@ -452,8 +458,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument('--front-wait', type=float, default=20.0, help='대상 카톡이 맨 앞 앱이면 기다릴 초')
     ap.add_argument('--ime-wait', type=float, default=90.0,
                     help='「전송」 앞에서 사용자가 다른 앱에서 글자를 조합하는 중이면 끝나기를 한 번에 기다릴 초(IME_TRIES번까지)')
-    ap.add_argument('--raise-wait', type=float, default=10.0,
-                    help='마지막 누름이 화면 키보드 판 위일 때(창이 보던 창 위로 간다) 보통 창을 누르기를 기다려 볼 초. 넘어도 진행한다')
+    ap.add_argument('--raise-wait', type=float,
+                    help='화면 키보드 설정(osk)을 켰을 때만: 마지막 누름이 화면 키보드 판 위일 때(창이 보던 창 위로 간다) 보통 창을 누르기를 기다려 볼 초(기본 10, 에이전트 전용 계정 45, 그 계정의 사진·파일 180). 넘어도 진행한다')
     ap.add_argument('--quiet-gate', type=float, default=15.0,
                     help='사용 중인 카톡의 초점을 빌리기 전에 키 입력이 멎어 있어야 하는 초')
     ap.add_argument('--quiet-wait', type=float, default=120.0, help='조용해지기를 기다릴 최대 초(넘으면 FAIL QUIET_TIMEOUT, 보내지 않는다)')
@@ -476,23 +482,44 @@ def run(argv: list[str] | None = None) -> int:
     ap = build_parser()
     a = ap.parse_args(argv)
     os.environ['KAKAO_IME_WAIT'] = f'{a.ime_wait:g}'
+    a.hold_until = None
     try:
         rc = prepare(ap, a)
+        while rc is None:
+            rc = prepare(ap, a)
     finally:
         flush_held()
     return rc
 
 
-def prepare(ap: argparse.ArgumentParser, a: argparse.Namespace) -> int:
-    """카톡을 건드리기 전 단계: 계정·인자 확인, 방 제목 읽기, 미리보기, 같은 글 막기. 통과하면 잠금을 잡고 staged로 넘긴다."""
+def hold_off(a: argparse.Namespace) -> None:
+    """급하지 않은 일(에이전트 전용 계정의 사진·파일)은 보통 창 누름을 보내기 잠금 밖에서 기다린다 — 그동안 다른 보내기가 막히지 않는다.
+    때가 넘으면 그대로 보낸다."""
+    if a.hold_until is None:
+        wait = E.ATTACH_RAISE_WAIT_SEC if a.raise_wait is None else a.raise_wait
+        a.hold_until = time.time() + wait
+        a.raise_wait = 0.0   # 잠금을 잡은 뒤에는 더 기다리지 않는다
+        if E.raise_risk():
+            emit(f'HOLD 사진·파일은 보통 창을 누를 때까지 최대 {wait:g}초 기다렸다 보낸다 — 그동안 다른 보내기는 막지 않는다')
+    waited = E.wait_low(max(a.hold_until - time.time(), 0))[1]
+    if waited >= 0.5:
+        emit(f'RAISE waited={waited:.1f}s for=사진·파일')
+
+
+def prepare(ap: argparse.ArgumentParser, a: argparse.Namespace) -> int | None:
+    """카톡을 건드리기 전 단계: 계정·인자 확인, 방 제목 읽기, 미리보기, 같은 글 막기. 통과하면 잠금을 잡고 staged로 넘긴다.
+    None = 잠금을 잡는 사이 화면 키보드를 다시 눌렀다. 처음부터 다시 기다린다(방 정보도 새로 읽는다)."""
     global prof
     try:
         prof = E.load_profile(a.profile)
+        E.use_osk(prof)
     except RuntimeError as e:
         emit(f'FAIL {e}')
         return 1
     if a.bundle_id:
         prof.bundle_id = a.bundle_id
+    # 화면 스크립트가 앱을 숨기지 않게 하고(kakao-ax.js setVisible) 누름 판정을 그 계정에 맞춘다(kakao_click.py through)
+    os.environ['KAKAO_AGENT_ONLY'] = '1' if prof.agent_only else '0'
     a.items = a.items or []
     a.via, a.room_hint, a.kind, a.twin, a.nth, a.twins = '', '', '', False, '', 0
     a.last_text, a.twin_same_last, a.marks = '', False, {}
@@ -517,6 +544,11 @@ def prepare(ap: argparse.ArgumentParser, a: argparse.Namespace) -> int:
             if kind != 'text' and os.path.getsize(p) == 0:
                 emit(f'FAIL EMPTY_FILE {p} (카톡은 빈 파일을 「전송 불가」로 뺀다)')
                 return 1
+    patient = prof.agent_only and (a.send or a.dry_run) and any(kind != 'text' for kind, _ in a.items)
+    if patient:
+        hold_off(a)
+    if a.raise_wait is None:
+        a.raise_wait = E.AGENT_RAISE_WAIT_SEC if prof.agent_only else E.RAISE_WAIT_SEC
 
     me = int(a.me or prof.user_id() or 0)
     key = ''
@@ -593,6 +625,8 @@ def prepare(ap: argparse.ArgumentParser, a: argparse.Namespace) -> int:
                     return E.SEND_DUPLICATE_EXIT
     try:
         with E.send_lock(prof) as waited:
+            if patient and time.time() < a.hold_until and E.raise_risk():
+                return None
             if waited:
                 emit('SEND_LOCK_WAITED 앞 전송이 끝나기를 기다렸다 보냄')
             return staged(a, key, me)
@@ -678,6 +712,8 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
         if a.no_launch:
             emit('FAIL APP_NOT_RUNNING')
             return 1
+        if prof.agent_only:
+            low_gate(a, '꺼진 카톡 켜기')   # 숨기지 않고 켜므로 켜지면서 창이 나온다
         pid, step = E.launch(prof)
         emit(f'LAUNCH {step} pid={pid}')
         if step != 'READY':
@@ -742,7 +778,7 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
             else:
                 # 닫힌 다른 방 창을 열면 본창이 잠깐 초점을 가져간다(줄 선택 → Return). 키 입력이 멎었을 때만 열고, 창 열기 스크립트가
                 # 초점을 가져가기 직전에 사용자가 쓰는 창을 읽어 두었다가 연 뒤 그 창·입력칸으로 돌려놓는다. 이 표시가 없으면 그 스크립트는
-                # 카톡이 맨 앞 앱일 때 아무것도 건드리지 않는다(2026-12-07 22:19 사용자 「다른 방의 열린 창에만 글을 넣어요 열어서 넣어도 돼」)
+                # 카톡이 맨 앞 앱일 때 아무것도 건드리지 않는다(2026-12-07 사용자 요청)
                 os.environ['KAKAO_FRONT_OPEN'] = '1'
                 os.environ['KAKAO_QUIET_GATE'] = f'{a.quiet_gate:g}'
                 emit('FRONT_OPEN 사용자가 이 카톡을 쓰는 중 — 다른 방 창을 조용할 때 열고, 쓰던 창·입력칸으로 초점을 돌린 뒤 글만 넣는다')
@@ -751,15 +787,14 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
         low_gate(a, '숨겨진 카톡 보이기')
         emit(json.dumps(osa('kakao-stage-ui.js', 'show', timeout=30), ensure_ascii=False))
     # 끝나면 앱을 숨기는 경우: 사람이 쓰는 계정에서 숨겨져 있던 앱(사람이 숨겼든 앞 실행이 보던 창을 가려 숨겼든).
-    # 카톡 창은 보이는 순간 맨 앞 앱 창 바로 아래에 놓인다 — 맨 앞이 작은 창이면 사용자가 보던 다른 창을 덮고(2026-12-08 10:50 — 맨 앞이
-    # 시스템 설정일 때 다시 보여 카톡 창 6개가 디스코드 위에 깔렸다), 맨 앞 창을 옮기면 그 뒤에서 드러난다. 다른 앱의 창을 맨 뒤로 보내는
-    # 길은 없어(접근성 동작은 앞으로 올리기뿐이다) 숨겨 두는 것이 「맨 뒤」에 가장 가깝다(사용자 10:55 「맨앞창 바로뒤 말고 맨뒤로」).
+    # 카톡 창은 보이는 순간 맨 앞 앱 창 바로 아래에 놓인다 — 맨 앞이 작은 창이면 사용자가 보던 다른 창을 덮고(2026-12-08 실측 —
+    # 카톡 창 6개가 그 뒤의 큰 창 위에 깔렸다), 맨 앞 창을 옮기면 그 뒤에서 드러난다. 다른 앱의 창을 맨 뒤로 보내는
+    # 길은 없어(접근성 동작은 앞으로 올리기뿐이다) 숨겨 두는 것이 「맨 뒤」에 가장 가깝다.
     # 그래서 사람이 쓰는 계정에서 가려서 숨긴 앱은 엔진이 스스로 다시 보이지 않는다. 화면 스크립트는 그사이 사용자가 이 카톡을 앞에 꺼내 쓰고 있으면 숨기지 않는다
-    # 사람이 직접 쓰지 않는 계정(agent_only)은 숨기지 않고 뒤에 둔다(2026-12-25). 창을 앞으로 낸 실행이 보던 창을
-    # 덮은 채 끝날 때만 숨기고, 덮지 않을 때 E.rest_later가 뒤로 되돌린다.
+    # 사람이 직접 쓰지 않는 계정(agent_only)은 어떤 때에도 숨기지 않는다(2026-12-25).
     rehide = '2' if prof.agent_only else '1' if prep.get('hidden') and not launched else '0'
     # 「항상 위에 유지」가 켜진 방의 창은 열어 두지 않는다 — 열어 둔 채 앱이 다시 보이면 그 창만 사용자가 보던 창 위에 남는다
-    # (2026-12-08 20:25 에이전트 계정의 한 1:1 방 창이 디스코드 위에 떠 있었다 — 그 방은 10-27에 「항상 위에 유지」가 켜졌다)
+    # (2026-12-08 실측)
     keep = (prof.keep_open or a.keep_open or a.open_only) and not getattr(a, 'always_on_top', False)
     stray = False   # 연 창에 카톡 안 초점이 남았다 — 열어 두는 계정이어도 닫는다
     RUN['front_safe'] = front_safe   # 시작 때 앞이던 카톡의 규칙을 정했다 — 실행 도중 다시 보지 않는다(front_came)
@@ -802,7 +837,7 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
         prior = front_prior(prep)
         if RUN.get('ducked'):
             # 조작 뒤 보던 창을 가려 숨겨 둔 채다 — 숨긴 앱의 창은 닫을 수 없어, 이번에 연 창이 열린 채(숨겨진 채) 남는다.
-            # 다음 앞 창도 되돌리지 못한다(숨긴 앱의 창은 접근성 트리에서 사라진다 — SKILL.md §8-6 「해 봤지만 안 되는 것」)
+            # 다음 앞 창도 되돌리지 못한다(숨긴 앱의 창은 접근성 트리에서 사라진다 — references/window-behavior.md 「해 봤지만 안 되는 것」)
             fin: dict[str, Any] = {'ok': True, 'step': 'HIDDEN_COVERED', 'left_open': int(close_now) + int(close_list)}
             if prior:
                 fin['restore'] = {'step': 'HIDDEN', 'want': (prior.get('focus') or prior.get('main') or {}).get('title')}
@@ -816,8 +851,6 @@ def staged(a: argparse.Namespace, key: str, me: int) -> int:
                       '1' if close_list else '0', '0' if E.raise_risk() else '1',
                       *([json.dumps(prior, ensure_ascii=False)] if prior else []),
                       *(['', str(prep.get('spill') or 0)] if prof.agent_only and RUN.get('raised') else []), timeout=30)
-        if prof.agent_only and fin.get('step') == 'HIDDEN_COVERED':
-            E.rest_later(prof)
         note = {**fin, 'prep': {k: prep.get(k) for k in ('hidden', 'mainMin', 'covered') if prep.get(k)}}
         flush_held(*front_win_lines(fin.get('restore') if prior else None), 'STAGE ' + json.dumps(note, ensure_ascii=False))
 
@@ -826,7 +859,7 @@ def front_prior(prep: dict[str, Any]) -> dict[str, Any] | None:
     """보낸 뒤 그 카톡의 「다음 앞 창」을 되돌릴 창(kakao-stage-ui.js prep의 prior, finish의 여섯째 인자). 되돌리지 않으면 None.
 
     엔진이 뒤에서 본창 목록 줄을 고르고 창을 열고 시트·메뉴를 쓰면 카톡의 AXFocusedWindow·AXMainWindow가 사용자가 마지막에 쓰던 창에서 엔진이
-    다룬 창으로 바뀌어 남고, 사용자가 Dock으로 카톡을 꺼내면 그 창에 초점이 간다(2026-12-12 확인 시험 — SKILL.md §8-6).
+    다룬 창으로 바뀌어 남고, 사용자가 Dock으로 카톡을 꺼내면 그 창에 초점이 간다(2026-12-12 확인 시험 — references/window-behavior.md).
     그래서 카톡이 뒤에 있던 실행이 창을 앞으로 내는 일(low_gate — 창 열기·시트·답장 메뉴·멘션·공지)을 했으면 끝날 때 되돌린다.
     열려 있는 창에 글만 넣는 실행은 다음 앞 창을 바꾸지 않아 되돌릴 것이 없다. 시작 때 카톡이 앞이었거나(사용자가 쓰는 중 — FRONT_SAFE·
     FRONT_OPEN·FRONT_BORROW가 쓰던 창을 따로 돌려놓는다) 실행 도중 빌려 쓰기로 바뀌었거나 사람이 안 쓰는 계정이거나 프로필
@@ -851,7 +884,7 @@ def front_win_lines(res: Any) -> list[str]:
 def front_plan(prep: dict[str, object], a: argparse.Namespace) -> str:
     """대상 카톡이 맨 앞 앱일 때 지금 보내도 되는가. 되면 '', 기다려야 하면 그 까닭.
     보내도 되는 것은 사용자가 쓰는 방이 아닌 다른 방에 글만 넣기다(값 넣기와 전송 단추는 초점을 옮기지 않는다).
-    그 방 창이 닫혀 있으면 열어도 된다(2026-12-07 22:19 사용자 「열어서 넣어도 돼」) — 단 사용자가 쓰는 창(focusWin)을 읽었고 그 창이
+    그 방 창이 닫혀 있으면 열어도 된다(2026-12-07 사용자 요청) — 단 사용자가 쓰는 창(focusWin)을 읽었고 그 창이
     본창이 아닐 때만(열기는 본창 목록의 줄을 고르고 검색 칸을 닫는다 — 사용자가 본창을 쓰는 중이면 그 창을 건드리게 된다).
     열기는 본창에 잠깐 초점을 주므로 키 입력이 멎었을 때만 하고(quiet_gate), 연 뒤 쓰던 창으로 초점을 돌려놓는다(kakao-open-ui.js가
     초점을 가져가기 직전에 다시 읽은 창으로 — 여기서 본 focusWin은 기다리는 동안 낡을 수 있어 판정에만 쓴다).
@@ -1425,7 +1458,11 @@ def send_reply(a: argparse.Namespace, text: str, key: str, me: int) -> tuple[boo
         mode = 'set' if a.dry_run else 'send'
         # 말풍선 메뉴는 창을 위로 올린다. 마지막 누름이 보통 창이면 화면 스크립트가 메뉴를 고른 직후 숨겼다 보여 다시 내린다.
         # 화면 키보드 판 위면 그렇게 해도 다시 올라와 깜빡이기만 하므로 건드리지 않게 하고(KAKAO_NO_LOWER), 조작이 끝난 뒤 cover()가 숨긴다
-        os.environ['KAKAO_NO_LOWER'] = '1' if low_gate(a, '답장 메뉴') else '0'
+        # 사람이 안 쓰는 계정은 숨기지 않으므로 늘 건드리지 않게 한다
+        os.environ['KAKAO_NO_LOWER'] = '1' if low_gate(a, '답장 메뉴') or prof.agent_only else '0'
+        # 메뉴는 원글을 찾은 뒤에 뜬다 — 그 앞에서 남은 기다림만큼 한 번 더 본다(kakao-ax.js awaitLow)
+        os.environ['KAKAO_LOW_UNTIL'] = f"{RUN['low_until']:.1f}" if prof.agent_only and prof.osk and RUN.get('low_until') and not RUN.get('borrow') else ''
+        os.environ['KAKAO_CLICK_PY'] = str(E.click.__file__) if prof.osk else ''
         if a.mention:
             res = with_window(a, lambda: reply_ui(a, 'open', tpath), lines)
             lines.append(json.dumps(res, ensure_ascii=False))

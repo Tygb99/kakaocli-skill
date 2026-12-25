@@ -1,5 +1,5 @@
 // 카톡 화면 스크립트(kakao-*-ui.js)가 함께 쓰는 접근성 도우미. System Events를 거치지 않고 접근성 C 호출로 카톡에 직접 묻는다.
-// 까닭(2026-12-08·09 실측, SKILL.md §8): System Events는 요소를 돌려줄 때 참조를 만들려고 앱의 창들을 앞에서부터 훑어
+// 까닭(2026-12-08·09 실측, references/send-details.md): System Events는 요소를 돌려줄 때 참조를 만들려고 앱의 창들을 앞에서부터 훑어
 // 목록·말풍선이 많은 계정에서 한 번에 수십 초가 걸렸고, 맨 앞 앱 하나 묻는 데도 0.5초였다. 직접 물으면 계정 크기와 상관없이 수 ms다.
 // 각 스크립트가 머리에서 이 파일을 읽어 들인다(같은 폴더, 또는 환경변수 KAKAO_AX_LIB). 따로 실행하는 파일이 아니다.
 // 읽어 들인 쪽에서 보이도록 맨 위 이름은 function·var로만 둔다(const·let은 밖에서 안 보인다).
@@ -89,7 +89,7 @@ function pressWhenEnabled(btn, sec, ime, recheck) {
   return { pressed: true, code: axPress(btn), waitMs, ime: q };
 }
 
-// 사용자의 입력기 조합을 끊지 않기(SKILL.md §8-9, 2026-12-09 실측). 카톡은 뒤에 있어도 「전송」을 처리하는 순간 입력기를 카톡 입력칸에
+// 사용자의 입력기 조합을 끊지 않기(references/send-details.md §8-9, 2026-12-09 실측). 카톡은 뒤에 있어도 「전송」을 처리하는 순간 입력기를 카톡 입력칸에
 // 잠깐 붙였다 떼고(4~12ms), 사용자가 다른 앱에서 단어를 조합하던 중이면 그 조합이 끊긴다. 멘션의 키(카톡 PID로 보낸 키)도 카톡 입력칸의
 // 입력기를 거친다. 그래서 그런 동작 바로 앞에서 조합 기록기(kakao-ime-watch.py)의 상태 파일과 마지막 키·누름 시각을 본다.
 // 막는 까닭: COMPOSING(조합 중 — 기록기가 모르는 상태도 여기에 넣는다), TYPING(마지막 입력기 기록이나 키·누름 뒤 IME_SETTLE초가
@@ -196,7 +196,9 @@ function frontApp() {
 function frontPid() { const a = frontApp(); return a ? a.processIdentifier : -1; }
 function frontName() { const a = frontApp(); return a ? ObjC.unwrap(a.localizedName) : null; }
 // 앱 숨기기·보이기(다른 앱을 활성화하지 않는다). 바뀐 것이 읽힐 때까지 0.5초까지 기다리고 됐는지 돌려준다.
+// 사람이 안 쓰는 계정(KAKAO_AGENT_ONLY=1 — kakao-send.py가 프로필 agent_only로 정한다)의 앱은 숨기지 않는다. 앱을 숨기는 코드는 모두 여기를 지난다.
 function setVisible(pid, on) {
+  if (!on && envGet('KAKAO_AGENT_ONLY') === '1') return false;
   const a = runningApp(pid);
   if (!a) return false;
   if (on) a.unhide; else a.hide;
@@ -204,10 +206,22 @@ function setVisible(pid, on) {
   return appHidden(pid) !== on;
 }
 
-// 이 카톡의 채팅 창이 지금 보이는 화면 공간에 하나도 없는가 — 사용자가 다른 앱을 전체 화면으로 쓰는 중 등(SKILL.md §8-6).
+// 창을 앞으로 내기 바로 앞에서, 그 창이 보던 창 아래에 놓이는 때를 KAKAO_LOW_UNTIL(epoch 초)까지 기다려 본다(kakao_click.py --until).
+// 부른 쪽도 스크립트를 켜기 전에 기다리지만, 원글을 찾는 몇 초 사이에 사용자가 화면 키보드를 누를 수 있다(2026-12-18 답장: 켠 지 15초 뒤에
+// 메뉴가 떴고 위로 갔다). 값이 없으면 보지 않는다. 돌려주는 값: 남은 까닭 또는 ''.
+function awaitLow() {
+  const until = envGet('KAKAO_LOW_UNTIL');
+  if (!until) return '';
+  const app = Application.currentApplication();
+  app.includeStandardAdditions = true;
+  const path = envGet('KAKAO_CLICK_PY').replace(/'/g, "'\\''");
+  return JSON.parse(app.doShellScript("/usr/bin/python3 '" + path + "' --until " + Number(until))).why;
+}
+
+// 이 카톡의 채팅 창이 지금 보이는 화면 공간에 하나도 없는가 — 사용자가 다른 앱을 전체 화면으로 쓰는 중 등(references/window-behavior.md).
 // 2026-12-12 실측: 다른 앱이 전체 화면인 동안 카톡 접근성 창 목록(AXWindows)은 0개였고, 화면 밖까지 담는
 // 창 목록(CGWindowList)에는 채팅 창이 그대로 있었다. 그걸 「창이 닫혔다」로 보면 창 열기가 메뉴 「창 → 채팅」만 누르고 실패하며 다음 앞 창까지 바꾼다.
-// 숨긴 앱도 접근성 창이 사라지므로(§8-6 「해 봤지만 안 되는 것」) 빼고, 본창(「카카오톡」)·안쪽 창(「Window」)도 센다 — 본창만 닫아 둔
+// 숨긴 앱도 접근성 창이 사라지므로(references/window-behavior.md 「해 봤지만 안 되는 것」) 빼고, 본창(「카카오톡」)·안쪽 창(「Window」)도 센다 — 본창만 닫아 둔
 // 카톡도 접근성 창이 0개일 수 있는데 그때는 예전처럼 열어야 한다. 채팅 창 제목을 못 읽으면(화면 기록 권한 없음) false.
 // axCount: AXWindows 개수(못 읽었으면 null), cgWindows: CGWindowListCopyWindowInfo(화면 밖 포함) 항목들.
 function otherSpaceFrom(hidden, axCount, cgWindows, pid) {
@@ -234,7 +248,7 @@ function focusedEl(p) {
   const el = axEl(p.app, 'AXFocusedUIElement');
   return el ? { role: axStr(el, 'AXRole'), desc: String(axStr(el, 'AXDescription') || '') } : null;
 }
-// 메뉴 막대의 항목(예: menuItem(p, '창', '채팅')). 없으면 null. 하위 메뉴가 달린 항목은 누르면 메뉴가 펼쳐진 채 남는다(SKILL.md §8-8) — 부르는 쪽이 가린다.
+// 메뉴 막대의 항목(예: menuItem(p, '창', '채팅')). 없으면 null. 하위 메뉴가 달린 항목은 누르면 메뉴가 펼쳐진 채 남는다(references/unsupported.md) — 부르는 쪽이 가린다.
 function menuItem(p, top, name) {
   const bar = axEl(p.app, 'AXMenuBar');
   const head = bar && axArr(bar, 'AXChildren').find((m) => axStr(m, 'AXTitle') === top);

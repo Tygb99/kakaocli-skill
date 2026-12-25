@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """입력기 조합 기록기 — 사용자가 지금 한글(또는 다른 입력기 글자)을 조합하는 중인지 상태 파일에 적는다.
 
-왜(SKILL.md §8-9, 2026-12-09 실측): 카톡 채팅 창의 「전송」을 누르면 카톡이 뒤에 있어도 그 순간 입력기를 카톡 입력칸에 잠깐
+왜(references/send-details.md §8-9, 2026-12-09 실측): 카톡 채팅 창의 「전송」을 누르면 카톡이 뒤에 있어도 그 순간 입력기를 카톡 입력칸에 잠깐
 붙였다 뗀다(Araso 기록 `Activate Server` → 4~12ms 뒤 `Deactivate Server`, 「전송」 누름 6번 모두, 값 넣기·지우기·초점 옮기기만으로는 0번).
 사용자가 다른 앱에서 단어를 조합하던 중이면 그 조합이 끊겨, 끊긴 뒤 친 글자가 영어로 들어갔다(10:18 「바뀌」 다음 「set」).
 그래서 「전송」은 사용자가 조합 중이 아닐 때만 누른다(kakao-ax.js waitImeQuiet) — 조합 중인지는 나중에 물어볼 길이 없어 이 기록기가 적어 둔다.
@@ -15,7 +15,7 @@
 
 상태 파일(JSON, 환경변수 KAKAO_IME_STATE, 기본 ~/.cache/kakaocli-skill/ime.json):
   {"v": 1, "pid": …, "start": <켠 때>, "beat": <방금>, "composing": true|false, "t": <마지막 줄 시각>, "ev": "<그 줄>", "ime": "<입력기 이름>"}
-실행: 로그인할 때 뜨게 LaunchAgent로 건다(SKILL.md §8-9). 같은 상태 파일로 이미 하나 돌고 있으면 바로 끝난다(종료 코드 0).
+실행: 로그인할 때 뜨게 LaunchAgent로 건다(references/send-details.md §8-9). 같은 상태 파일로 이미 하나 돌고 있으면 바로 끝난다(종료 코드 0).
 기록 스트림이 끊기면 종료 코드 1로 끝난다(launchd가 다시 띄운다).
 """
 from __future__ import annotations
