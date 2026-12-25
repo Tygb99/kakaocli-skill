@@ -153,9 +153,10 @@ function run(argv) {
     if (!press.pressed && press.recheck) return JSON.stringify({ ok: false, step: press.recheck });
     if (!press.pressed && press.ime) return JSON.stringify({ ok: false, step: 'IME_BUSY', why: press.ime.why, imeWaitMs: press.ime.waitMs });
     if (!press.pressed) return JSON.stringify({ ok: false, step: 'SEND_BUTTON_OFF', waitMs: press.waitMs, boxLen: wipe(f.box) });
+    const hid = hideSent(p.pid, () => boxText(f.box) === '');
     delay(0.5);
     const after = boxText(f.box);
-    return JSON.stringify({ ok: true, step: 'PRESSED', boxAfter: after === null ? -1 : after.length, waitMs: press.waitMs, imeWaitMs: press.ime.waitMs, imeTimedOut: !!press.ime.timedOut, leftover });
+    return JSON.stringify({ ok: true, step: 'PRESSED', hid, boxAfter: after === null ? -1 : after.length, waitMs: press.waitMs, imeWaitMs: press.ime.waitMs, imeTimedOut: !!press.ime.timedOut, leftover });
   } catch (e) {
     return JSON.stringify({ ok: false, step: 'AX_ERROR', phase, err: String(e) });
   }

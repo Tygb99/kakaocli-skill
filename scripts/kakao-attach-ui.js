@@ -274,6 +274,7 @@ function run(argv) {
         }
       }
     }
+    out.hid = hideSent(p.pid, () => !sheetNow());
     delay(0.5);
     return done({ ok: true, step: 'PRESSED', sheetClosed: !sheetNow() });
   } catch (e) {

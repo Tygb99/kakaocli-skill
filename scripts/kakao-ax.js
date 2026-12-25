@@ -196,14 +196,86 @@ function frontApp() {
 function frontPid() { const a = frontApp(); return a ? a.processIdentifier : -1; }
 function frontName() { const a = frontApp(); return a ? ObjC.unwrap(a.localizedName) : null; }
 // 앱 숨기기·보이기(다른 앱을 활성화하지 않는다). 바뀐 것이 읽힐 때까지 0.5초까지 기다리고 됐는지 돌려준다.
-// 사람이 안 쓰는 계정(KAKAO_AGENT_ONLY=1 — kakao-send.py가 프로필 agent_only로 정한다)의 앱은 숨기지 않는다. 앱을 숨기는 코드는 모두 여기를 지난다.
+// 사람이 안 쓰는 계정(KAKAO_AGENT_ONLY=1 — kakao-send.py가 프로필 agent_only로 정한다)의 앱은 이번 실행이 창을 올려 다른 창을 가렸을 때만
+// 숨긴다. 앱을 숨기는 코드는 모두 여기를 지난다.
 function setVisible(pid, on) {
-  if (!on && envGet('KAKAO_AGENT_ONLY') === '1') return false;
+  if (!on && agentOnly() && !coverGrew(pid)) return false;
   const a = runningApp(pid);
   if (!a) return false;
   if (on) a.unhide; else a.hide;
   for (let i = 0; i < 25 && appHidden(pid) === on; i++) delay(0.02);
   return appHidden(pid) !== on;
+}
+function agentOnly() { return envGet('KAKAO_AGENT_ONLY') === '1'; }
+
+// 화면에 보이는 창을 앞에서 뒤 순서로(모든 층). 50×50보다 작은 것과 거의 투명한 덮개는 뺀다.
+function stack() { return windowList($.kCGWindowListOptionOnScreenOnly); }
+function windowList(options) {
+  const ws = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(options | $.kCGWindowListExcludeDesktopElements, 0))) || [];
+  return ws.filter((w) => w.kCGWindowBounds.Width >= 50 && w.kCGWindowBounds.Height >= 50 && !(w.kCGWindowAlpha < 0.05))
+    .map((w) => ({ id: w.kCGWindowNumber, pid: w.kCGWindowOwnerPID, layer: w.kCGWindowLayer, b: [w.kCGWindowBounds.X, w.kCGWindowBounds.Y, w.kCGWindowBounds.Width, w.kCGWindowBounds.Height].map(Math.round) }));
+}
+
+function overlap(a, b) {
+  return Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
+}
+
+// 사용자가 보던 창 = 대상 앱이 아닌 맨 위 보통 창(층 0) — 맨 앞 앱이 무엇이든 같다(보통 창이 없는 노치 앱·덮개 앱이 앞이어도
+// 그 아래의 보통 창이 보던 창이다). 그 창보다 위에 있고 겹치는 대상 앱 창의 수를 층과 상관없이 센다 — 방마다 켜는 「항상 위에 유지」
+// 창(층 3)도 가림이다(2026-12-08 실측). 보던 보통 창이 하나도 없으면 0.
+function coveringIn(ws, pid) {
+  const si = ws.findIndex((w) => w.pid !== pid && w.layer === 0);
+  if (si < 0) return 0;
+  return ws.slice(0, si).filter((w) => w.pid === pid && w.layer < 20 && overlap(w.b, ws[si].b) > 400).length;
+}
+
+function covering(pid) { return coveringIn(stack(), pid); }
+
+// 네모 r에서 by에 가린 곳을 뺀 나머지 네모들.
+function cut(r, by) {
+  const x1 = Math.max(r[0], by[0]), y1 = Math.max(r[1], by[1]);
+  const x2 = Math.min(r[0] + r[2], by[0] + by[2]), y2 = Math.min(r[1] + r[3], by[1] + by[3]);
+  if (x1 >= x2 || y1 >= y2) return [r];
+  return [[r[0], r[1], r[2], y1 - r[1]], [r[0], y2, r[2], r[1] + r[3] - y2], [r[0], y1, x1 - r[0], y2 - y1], [x2, y1, r[0] + r[2] - x2, y2 - y1]]
+    .filter((p) => p[2] > 0 && p[3] > 0);
+}
+
+// 눈에 보이는 부분이 그 아래 다른 앱의 보통 창을 덮고 있는 대상 앱 창의 수. coveringIn은 맨 위 보통 창만 보므로, 맨 앞이 작은 창이고
+// 그 바로 아래에 놓인 카톡 창이 사용자가 보던 더 뒤의 큰 창을 덮는 경우를 놓친다. 다른 앱 창에 다 가려진 카톡 창은 세지 않는다.
+function spillIn(ws, pid) {
+  return ws.filter((w, i) => {
+    if (w.pid !== pid || w.layer >= 20) return false;
+    let parts = [w.b];
+    for (const up of ws.slice(0, i)) if (up.pid !== pid && up.layer < 20) parts = [].concat(...parts.map((p) => cut(p, up.b)));
+    return ws.slice(i + 1).some((low) => low.pid !== pid && low.layer === 0 && parts.some((p) => overlap(p, low.b) > 400));
+  }).length;
+}
+
+// 이번 실행이 창을 앞으로 내기 전(KAKAO_COVER_BEFORE = 「<covering>,<spillIn>」, 창을 앞으로 낸 실행만 있다)보다 카톡 창이 다른 앱 창을 더 가리는가.
+function coverGrew(pid) {
+  const before = envGet('KAKAO_COVER_BEFORE');
+  if (!before) return false;
+  const [covered, spill] = before.split(',').map(Number);
+  const ws = stack();
+  return coveringIn(ws, pid) > covered || spillIn(ws, pid) > spill;
+}
+
+// 사람이 안 쓰는 계정: 방금 올린 창이 가리면 바로 숨긴다. sec초까지 몇 밀리초마다 보며 가리는 순간 숨기고, 안 가리면 그대로 둔다.
+// 부른 쪽(파이썬)이 따로 확인하려면 화면 스크립트를 새로 켜야 해 0.2초쯤 늦다. 숨겼으면 true.
+function hideCover(pid, sec) {
+  if (!agentOnly() || !envGet('KAKAO_COVER_BEFORE') || appIsFront(pid)) return false;
+  const end = Date.now() + sec * 1000;
+  while (!coverGrew(pid)) {
+    if (Date.now() >= end) return false;
+    delay(0.01);
+  }
+  return setVisible(pid, false);
+}
+// 「전송」을 누른 뒤: 카톡이 전송을 처리한 것(taken — 입력칸이 비거나 시트가 닫힘)을 보자마자, 늦어도 0.5초에 가리는지 보고 숨긴다.
+function hideSent(pid, taken) {
+  if (!agentOnly() || !envGet('KAKAO_COVER_BEFORE')) return false;
+  waitFor(() => taken() || null, 25, 0.02);
+  return hideCover(pid, 0);
 }
 
 // 창을 앞으로 내기 바로 앞에서, 그 창이 보던 창 아래에 놓이는 때를 KAKAO_LOW_UNTIL(epoch 초)까지 기다려 본다(kakao_click.py --until).

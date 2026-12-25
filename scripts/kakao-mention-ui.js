@@ -163,6 +163,7 @@ function run(argv) {
     if (!press.pressed && press.recheck) return fail({ step: press.recheck, at: 'send' });
     if (!press.pressed && press.ime) return fail({ step: 'IME_BUSY', at: 'send', why: press.ime.why });
     if (!press.pressed) return fail({ step: 'SEND_BUTTON_OFF' });
+    out.hid = hideSent(p.pid, () => boxText(box) === '');
     delay(1);
     const after = boxText(box);
     if (after !== null) out.boxAfter = after.length;

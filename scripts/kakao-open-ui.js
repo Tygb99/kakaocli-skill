@@ -270,6 +270,10 @@ function awaitNewWindow(p, wanted, before, ms) {
   return { found: false };
 }
 
+// 연 창이 보던 창을 가리면 바로 숨긴다. 뒤에 할 일이 숨긴 채 되는 때만(KAKAO_HIDE_OPENED=1 — kakao-send.py open_window). 창이 자리를
+// 잡기까지 0.3초 지켜본다(2026-12-25 기록: 가리기 시작한 때가 이 스크립트가 끝나기 0.05~0.13초 전이었다, 7번).
+function hideOpened(p, out) { if (envGet('KAKAO_HIDE_OPENED') === '1' && hideCover(p.pid, 0.3)) out.hid = true; }
+
 // 제목 없는 창 가운데 표 줄 첫 글자칸이 title인 줄을 모두 찾는다(오픈프로필 대화 목록 창).
 function profileRows(p, title) {
   const hits = [];
@@ -391,6 +395,7 @@ function run(argv) {
       const vr = rowReturnOpen(p, ph[0].w, ph[0].list, ph[0].r, title, '');
       if (vr.step !== 'PRESSED') return done({ step: 'RETURN_' + vr.step });
       const got = awaitNewWindow(p, title, axBeforeChat, 6000);
+      if (got.found) hideOpened(p, out);
       return done({ ok: got.found, step: got.found ? 'OPENED' : 'NOT_OPENED_AFTER_PRESS' });
     }
 
@@ -484,7 +489,7 @@ function run(argv) {
     if (viaReturn.step !== 'PRESSED') return done({ step: 'RETURN_' + viaReturn.step });
     if (mode === 'openlist') return done({ ok: true, step: 'PRESSED_LIST' });
     const got = awaitNewWindow(p, title, axBefore, 6000);
-    if (got.found) { lap('opened'); return done({ ok: true, step: 'OPENED' }); }
+    if (got.found) { lap('opened'); hideOpened(p, out); return done({ ok: true, step: 'OPENED' }); }
     // 다른 방 창이 열렸으면 이름을 알린다(2026-11-18 704줄 목록에서 다른 방 창이 열린 일이 있다).
     const extra = names().map(nfc).filter((n) => n && before.indexOf(n) < 0);
     return done({ step: extra.length ? 'OPENED_OTHER_WINDOW' : 'NOT_OPENED_AFTER_PRESS', other: extra });

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -100,6 +101,54 @@ class OskSetting(unittest.TestCase):
         code, out, calls = self.open_room(send, KAKAO_OSK='1')
         self.assertEqual((code, calls), (1, []))
         self.assertTrue(out[-1].startswith('FAIL OSK_FILE_MISSING'), out)
+
+
+    def put_back(self, send, press, key=None, osk=False):
+        """가려서 숨긴 에이전트 전용 계정을 뒤로 되돌리는 일을 가짜 시계로 돌린다. 돌려주는 값: (끝 단계, 화면 스크립트 호출)."""
+        profiles = self.tmp / 'profiles.json'
+        profiles.write_text(json.dumps({'agent': {'agent_only': True, 'osk': osk, 'state_dir': str(self.tmp / 'state')}}), encoding='utf-8')
+        now, calls = [1000.0], []
+
+        def sleep(sec):
+            now[0] += sec
+
+        def osa(*a, **_):
+            calls.append(a)
+            return {'ok': True, 'step': 'RESTED'}
+
+        clock = types.SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0], sleep=sleep)
+        since = {1: lambda: press and now[0] - press, 10: lambda: key and now[0] - key}
+        with mock.patch.dict(os.environ, {'KAKAO_PROFILES': str(profiles)}):
+            prof = send.E.load_profile('agent')
+        send.E.use_osk(prof)
+        with mock.patch.object(send.E, 'time', clock), mock.patch.object(send.E, 'osa', osa), \
+                mock.patch.object(send.E, 'target_pid', lambda *_: 1), mock.patch.object(send.E, '_since', lambda kind: since[kind]()), \
+                mock.patch.object(send.E, 'pressed_window', lambda ago: 77):
+            if send.E.click is None:
+                return send.E.rest_loop(prof, 10.0), calls
+            with mock.patch.object(send.E.click, 'idle', lambda kind: since[kind]()), mock.patch.object(send.E.click, 'read_state', dict):
+                return send.E.rest_loop(prof, 10.0), calls
+
+    def test_off_puts_a_hidden_app_back_without_osk_files(self):
+        self.assertEqual(self.put_back(load(self.bare), press=990.0), ('RESTED', [('kakao-stage-ui.js', 'rest', '77')]))
+
+    def test_same_moment_click_and_key_keeps_the_app_hidden_only_when_on(self):
+        for osk, want in ((False, 'RESTED'), (True, 'REST_TIMEOUT')):
+            with self.subTest(osk=osk):
+                step, calls = self.put_back(load(SCRIPTS), press=990.0, key=990.0, osk=osk)
+                self.assertEqual((step, bool(calls)), (want, not osk))
+
+    def test_unreadable_press_keeps_the_app_hidden(self):
+        self.assertEqual(self.put_back(load(self.bare), press=None), ('REST_TIMEOUT', []))
+
+    def test_put_back_command_starts_without_osk_files(self):
+        profiles = self.tmp / 'profiles.json'
+        profiles.write_text(json.dumps({'agent': {'agent_only': True, 'bundle_id': 'test.kakao.not-installed', 'state_dir': str(self.tmp / 'state')}}), encoding='utf-8')
+        env = {'HOME': str(self.tmp), 'PATH': os.environ['PATH'], 'PYTHONDONTWRITEBYTECODE': '1', 'KAKAO_PROFILES': str(profiles)}
+        (self.tmp / 'state').mkdir()
+        done = subprocess.run([sys.executable, str(self.bare / 'kakao_engine.py'), '--rest', 'agent'],
+                              env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout.strip()), (1, 'APP_NOT_RUNNING'), done.stderr)
 
 
 if __name__ == '__main__':

@@ -292,7 +292,7 @@ function run(argv) {
 
     // 말풍선 메뉴는 이 채팅 창을 사용자가 보던 창 위로 올린다(2026-11-27·12-07 실측). 메뉴를 쓴 직후 카톡을 숨겼다 바로 보이면 창이 다시
     // 보던 창 아래로 내려가고 답장 상태는 그대로다. 단 사용자의 마지막 누름이 화면 키보드 판 위였으면 보이는 순간 다시 위로 와
-    // 깜빡이기만 한다(references/onscreen-keyboard.md) — 그때와 사람이 안 쓰는 계정(숨기지 않는다)은 부른 쪽이 KAKAO_NO_LOWER=1을 주고, 여기서는
+    // 깜빡이기만 한다(references/onscreen-keyboard.md) — 그때와 사람이 안 쓰는 계정(전송한 뒤 hideSent가 숨긴다)은 부른 쪽이 KAKAO_NO_LOWER=1을 주고, 여기서는
     // 건드리지 않는다. 카톡이 맨 앞 앱이면(사용자가 쓰는 중) 건드리지 않는다.
     const lower = () => {
       if (appIsFront(p.pid) || envGet('KAKAO_NO_LOWER') === '1') return;
@@ -367,12 +367,16 @@ function run(argv) {
     if (!press.pressed && press.recheck) return failClose({ step: press.recheck, at: 'send' });
     if (!press.pressed && press.ime) return failClose({ step: 'IME_BUSY', why: press.ime.why });
     if (!press.pressed) return failClose({ step: 'SEND_BUTTON_OFF' });
+    // 원글을 찾느라 검색이나 스크롤을 썼으면 보이는 채로 제자리로 돌린 뒤에 숨긴다
+    const plain = !searchField() && !buttonDescribed(w, '최하단으로');
+    if (plain) out.hid = hideSent(p.pid, () => !header());
     delay(1);
     const b2 = box();
     const after = b2 ? boxText(b2.el) : null;
     out.boxAfter = after === null ? -1 : after.length;
     out.panelAfter = !!header();
     out.restore = restore();
+    if (!plain) out.hid = hideCover(p.pid, 0);
     return done({ ok: true, step: 'PRESSED' });
   } catch (e) {
     return failClose({ step: 'AX_ERROR', err: String(e).slice(0, 200) });
