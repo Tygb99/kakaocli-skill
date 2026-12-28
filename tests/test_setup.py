@@ -1,6 +1,6 @@
 """처음 설정(setup)과 방 목록·검색·읽기를 가짜 카톡 자료로 확인한다. 진짜 카카오톡·DB·설정 파일을 건드리지 않는다.
 
-실행: python3 -m unittest discover -s tests   (libsqlcipher가 없으면 DB를 여는 시험은 건너뛴다)
+실행: python3 -m unittest discover -s tests   (sqlcipher3도 Homebrew sqlcipher도 없으면 DB를 여는 시험은 건너뛴다)
 """
 import ctypes
 import hashlib
@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import unittest
 from pathlib import Path
@@ -182,6 +183,37 @@ class FakeKakao(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('--max 20000', err)
         self.assertFalse(self.env_file.exists())
+
+
+class Library(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        package = Path(tmp.name) / 'sqlcipher3'
+        package.mkdir()
+        (package / '__init__.py').write_text("raise AssertionError('묶음을 불러오지 않는다')", encoding='utf-8')
+        self.extension = package / ('_sqlite3' + sysconfig.get_config_var('EXT_SUFFIX'))
+        self.extension.write_bytes(b'not a library')
+        (package / '_sqlite3.cpython-00-darwin.so').write_bytes(b'')   # 다른 파이썬 판의 파일
+        for patch in (mock.patch.object(sys, 'path', [tmp.name, *sys.path]), mock.patch.object(kakao_db, '_lib', None),
+                      mock.patch.dict(os.environ, {'KAKAO_SQLCIPHER_LIB': ''})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_package_comes_before_homebrew(self):
+        self.assertEqual(kakao_db._libraries()[0], str(self.extension))
+        with mock.patch.dict(os.environ, {'KAKAO_SQLCIPHER_LIB': __file__}):
+            self.assertEqual(kakao_db._libraries()[:2], [__file__, str(self.extension)])
+
+    def test_unusable_package_falls_through_then_says_how_to_install(self):
+        with mock.patch.object(kakao_db, '_libraries', lambda: ['bad', 'good']), \
+                mock.patch.object(ctypes, 'CDLL', side_effect=[OSError('다른 칩'), mock.MagicMock(name='good')]) as load:
+            kakao_db._sqlcipher()
+        self.assertEqual([c.args[0] for c in load.call_args_list], ['bad', 'good'])
+        kakao_db._lib = None
+        with mock.patch.object(kakao_db, '_libraries', lambda: [str(self.extension)]), \
+                self.assertRaisesRegex(RuntimeError, '/usr/bin/python3 -m pip install --user sqlcipher3==0.7.0'):
+            kakao_db._sqlcipher()
 
 
 class NoOutsideTools(unittest.TestCase):

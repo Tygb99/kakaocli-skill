@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """카톡 DB 읽기 — 처음 설정부터 방 목록·검색·읽기까지 이 파일 하나로 한다. DB는 읽기 전용으로 연다.
 
-  python3 kakao_db.py setup                      처음 한 번: DB와 내 계정을 찾아 열쇠를 만들고 설정 파일에 적는다
-  python3 kakao_db.py status                     무엇이 되어 있고 무엇이 빠졌는지
-  python3 kakao_db.py rooms [말]                 방 목록(최근 순). 말을 주면 이름에 그 말이 든 방만
-  python3 kakao_db.py search <말> [--room 방]    글 검색
-  python3 kakao_db.py read <방 이름 또는 chat id> [--since 24h]
-  python3 kakao_db.py "SELECT count(*) FROM NTChatMessage"     SQL 그대로. 결과 JSON 한 줄을 stdout에, 걸린 시간을 stderr에
+  /usr/bin/python3 kakao_db.py setup                      처음 한 번: DB와 내 계정을 찾아 열쇠를 만들고 설정 파일에 적는다
+  /usr/bin/python3 kakao_db.py status                     무엇이 되어 있고 무엇이 빠졌는지
+  /usr/bin/python3 kakao_db.py rooms [말]                 방 목록(최근 순). 말을 주면 이름에 그 말이 든 방만
+  /usr/bin/python3 kakao_db.py search <말> [--room 방]    글 검색
+  /usr/bin/python3 kakao_db.py read <방 이름 또는 chat id> [--since 24h]
+  /usr/bin/python3 kakao_db.py "SELECT count(*) FROM NTChatMessage"     SQL 그대로. 결과 JSON 한 줄을 stdout에, 걸린 시간을 stderr에
   rooms·search·read에는 --limit N·--json을 쓸 수 있다. --since는 24h·7d 또는 「2026-01-31」·「2026-01-31 09:00」(KST).
 
 열쇠·user ID·기기 UUID는 어디에도 출력하지 않고, 다른 프로그램의 인자로도 넘기지 않는다.
@@ -17,7 +17,7 @@
 열쇠가 없고 user ID만 있으면 그때마다 만든다. DB 경로가 없으면 카톡 자료 폴더에서 찾는다(kakao_account.py).
 
 여는 순서는 kakaocli의 DatabaseReader.open과 같다(읽기 전용 열기 → cipher_default_compatibility 3, 안 되면 4 → PRAGMA KEY).
-libsqlcipher를 이 프로세스 안에서 불러 하므로 열쇠가 명령줄에 실리지 않는다. SQL 결과는 값만 담긴 2차원 배열이고 NULL·BLOB은 ""다.
+SQLCipher(파이썬 묶음 sqlcipher3, 또는 Homebrew sqlcipher)를 이 프로세스 안에서 불러 하므로 열쇠가 명령줄에 실리지 않는다. SQL 결과는 값만 담긴 2차원 배열이고 NULL·BLOB은 ""다.
 
 모듈로: sys.path에 이 폴더를 넣고  from kakao_db import derive_key, q   (다른 DB는 query_db(경로, 열쇠, sql))
 """
@@ -25,17 +25,21 @@ import argparse
 import calendar
 import ctypes
 import ctypes.util
+import importlib.util
 import json
 import os
 import plistlib
 import re
 import sys
+import sysconfig
 import tempfile
 import time
 
 import kakao_account
 
 DEFAULT_ENV_FILE = '~/.config/kakaocli-skill/secrets.env'
+SYSTEM_PYTHON = '/usr/bin/python3'   # 문서의 설치 명령이 쓰는 파이썬. 묶음은 깐 파이썬에서만 불린다
+SQLCIPHER3 = 'sqlcipher3==0.7.0'
 SENDING = 9223372036854775807   # 보내는 중인 글의 임시 logId
 
 
@@ -66,7 +70,7 @@ def derive_key(user_id: object = None) -> str:
         return k
     uid = user_id or env_val('KAKAO_USER_ID')
     if not uid:
-        raise RuntimeError('열쇠가 없다 — `python3 scripts/kakao_db.py setup`을 먼저 한다')
+        raise RuntimeError(f'열쇠가 없다 — `{SYSTEM_PYTHON} scripts/kakao_db.py setup`을 먼저 한다')
     return kakao_account.secure_key(kakao_account.device_uuid(), int(str(uid)))
 
 
@@ -77,19 +81,31 @@ _lib = None
 _compat: dict = {}  # DB 경로 → 열린 cipher 호환 모드(다음엔 그것부터)
 
 
+def _libraries() -> list:
+    """SQLCipher가 든 라이브러리 후보. 직접 준 경로 → 이 파이썬에 깔린 sqlcipher3 묶음 → Homebrew sqlcipher."""
+    cands = [os.environ.get('KAKAO_SQLCIPHER_LIB', '')]
+    package = importlib.util.find_spec('sqlcipher3')   # 묶음을 불러오지는 않고 자리만 찾는다. 안의 확장 파일에 SQLCipher가 통째로 들어 있다
+    if package:
+        cands += [os.path.join(d, '_sqlite3' + sysconfig.get_config_var('EXT_SUFFIX')) for d in package.submodule_search_locations or []]
+    cands += ['/opt/homebrew/opt/sqlcipher/lib/libsqlcipher.dylib', '/usr/local/opt/sqlcipher/lib/libsqlcipher.dylib',
+              ctypes.util.find_library('sqlcipher') or '']
+    return [p for p in cands if p and os.path.exists(p)]
+
+
 def _sqlcipher():
     global _lib
     if _lib is not None:
         return _lib
-    cands = [os.environ.get('KAKAO_SQLCIPHER_LIB', ''), '/opt/homebrew/opt/sqlcipher/lib/libsqlcipher.dylib',
-             '/usr/local/opt/sqlcipher/lib/libsqlcipher.dylib', ctypes.util.find_library('sqlcipher') or '']
-    path = next((p for p in cands if p and os.path.exists(p)), '')
-    if not path:
-        raise RuntimeError('libsqlcipher를 못 찾았다 (brew install sqlcipher, 또는 KAKAO_SQLCIPHER_LIB)')
-    try:
-        lib = ctypes.CDLL(path)
-    except OSError as e:
-        raise RuntimeError(f'libsqlcipher를 못 불렀다 — 파이썬과 칩 종류(arm64·x86_64)가 같은지 본다: {e}') from None
+    lib, errors = None, []
+    for path in _libraries():
+        try:
+            lib = ctypes.CDLL(path)
+            break
+        except OSError as e:   # 다른 파이썬 판이나 다른 칩용 파일이다
+            errors.append(str(e))
+    if lib is None:
+        raise RuntimeError(f'sqlcipher3를 못 찾았다 — `{SYSTEM_PYTHON} -m pip install --user {SQLCIPHER3}`을 한 뒤 '
+                           f'{SYSTEM_PYTHON}로 돌린다(지금 파이썬: {sys.executable})' + ''.join(f'\n  {e}' for e in errors))
     vp, cp, i = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int
     for name, args, res in (
             ('sqlite3_open_v2', [cp, ctypes.POINTER(vp), i, cp], i),

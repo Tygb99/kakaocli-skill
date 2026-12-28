@@ -15,7 +15,7 @@
    - 계정 설정(프로필, §8-5)을 쓰면 그 계정 항목에 `"osk": true`를 넣는다. 카톡을 둘 쓰면 두 계정에 모두 넣는다.
    - 프로필을 안 쓰면 환경변수 `KAKAO_OSK=1`을 준다. 프로필에 `osk` 값이 적혀 있으면 그 값이 먼저다.
 2. 누름 기록기를 띄운다(아래). 기록기가 없어도 짐작으로 판정하지만, 글자가 안 찍히는 키나 Dock 같은 판을 누른 것은 놓친다. 짐작은 마우스 누름과 키가 0.3초 안에 함께 찍히면 화면 키보드로 본다.
-3. 확인: `python3 scripts/kakao_click.py`가 JSON 한 줄을 낸다. 기록기가 누름을 적고 있으면 `src`가 `rec`, 짐작이면 `guess`다.
+3. 확인: `/usr/bin/python3 scripts/kakao_click.py`가 JSON 한 줄을 낸다. 기록기가 누름을 적고 있으면 `src`가 `rec`, 짐작이면 `guess`다.
 
 설정을 켰는데 `scripts/kakao_click.py`가 없으면 카톡을 건드리기 전에 `FAIL OSK_FILE_MISSING`으로 멈춘다.
 

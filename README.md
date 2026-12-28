@@ -11,7 +11,7 @@
 
 이 스킬을 어떻게 만들었고, 내 AI 에이전트 도리가 자기 카톡 계정으로 지내며 무엇에 막히고 어떻게 고쳤는지는 블로그 글 [「도리가 카톡을 쓰면서 배운 것」](https://yongjjang.tygb99.com/blog/kakaocli-agent/)에 적었다.
 
-- 명령 하나로 처음 설정: DB와 내 계정을 찾아 열쇠를 만들고 설정 파일에 적기(`kakao_db.py setup`). kakaocli와 Xcode 앱을 깔지 않아도 된다
+- 명령 하나로 처음 설정: DB와 내 계정을 찾아 열쇠를 만들고 설정 파일에 적기(`kakao_db.py setup`). kakaocli, Xcode 앱, Homebrew를 깔지 않아도 된다
 - 방 목록·검색·읽기(`rooms`·`search`·`read`)와 SQL 조회. 이름 없는 단톡도 멤버 이름으로 보여 준다
 - 발신자 이름 조인, KST 변환, 사진 원본 받기
 - 열쇠를 화면에 찍거나 명령줄에 싣지 않기
@@ -31,39 +31,46 @@
 
 ## 설치
 
-**맥에 있거나 Homebrew와 함께 깔리는 것**: git, python3(`/usr/bin/python3` 3.9면 된다)
+**맥에 있는 것**: `/usr/bin/python3`와 git. 애플 「명령줄 도구」에 들어 있어, 처음이면 아래 1번으로 켠다.
 
-**따로 까는 것**: [맥 카카오톡](https://apps.apple.com/kr/app/id869223134)(로그인한 상태), [Homebrew](https://brew.sh), `sqlcipher`
+**따로 까는 것**: [맥 카카오톡](https://apps.apple.com/kr/app/id869223134)(로그인한 상태), 파이썬 묶음 [`sqlcipher3`](https://pypi.org/project/sqlcipher3/) 0.7.0
 
 ```bash
-# 1. DB를 여는 라이브러리
-brew install sqlcipher
-# 2. 스킬 받기
+# 1. 애플 명령줄 도구(이미 있으면 그렇다고 나온다). 창이 뜨면 「설치」를 누르고 끝나기를 기다린다
+xcode-select --install
+```
+
+```bash
+# 2. DB를 여는 파이썬 묶음
+/usr/bin/python3 -m pip install --user sqlcipher3==0.7.0
+# 3. 스킬 받기
 git clone https://github.com/Tygb99/kakaocli-skill.git ~/skills/kakaocli-skill
 mkdir -p ~/.claude/skills
 ln -s ~/skills/kakaocli-skill ~/.claude/skills/kakaocli-skill     # Claude Code. 다른 에이전트는 그 에이전트의 스킬 폴더(예: ~/.agents/skills/)
 ```
 
-3. 시스템 설정 > 개인정보 보호 및 보안 > **전체 디스크 접근 권한**에서 터미널(에이전트를 돌리는 앱)을 켜고, 그 앱을 껐다 켠다. 보내기까지 쓰려면 **손쉬운 사용**도 켠다.
+4. 시스템 설정 > 개인정보 보호 및 보안 > **전체 디스크 접근 권한**에서 터미널(에이전트를 돌리는 앱)을 켜고, 그 앱을 껐다 켠다. 보내기까지 쓰려면 **손쉬운 사용**도 켠다.
 
 ```bash
-# 4. 처음 설정(한 번)
+# 5. 처음 설정(한 번)
 cd ~/skills/kakaocli-skill
-python3 scripts/kakao_db.py setup
+/usr/bin/python3 scripts/kakao_db.py setup
 # 확인
-python3 scripts/kakao_db.py rooms
+/usr/bin/python3 scripts/kakao_db.py rooms
 ```
 
-- `setup`이 막히면 `python3 scripts/kakao_db.py status`가 빠진 것을 알려 준다. 나온 말마다 할 일은 SKILL.md §2에 있다.
-- Homebrew가 공식 지원하는 맥은 애플 칩·macOS 15 이상이다([설치 조건](https://docs.brew.sh/Installation)). 이 스킬의 설치도 그런 맥에서만 시험했다.
-- **예전에 kakaocli로 설치했다면**: 만들어 둔 env 파일과 `KAKAO_ENV_FILE`은 그대로 쓴다. 바뀐 것은 `derive-key.py`·`recover-uid.py`·`pick-account-hash.sh`가 `kakao_db.py setup` 하나로 합쳐진 것이다. kakaocli는 두어도 되고 지워도 된다(지웠다면 `brew install sqlcipher`를 한 번 해서 라이브러리가 남게 한다).
+- `setup`이 막히면 `/usr/bin/python3 scripts/kakao_db.py status`가 빠진 것을 알려 준다. 나온 말마다 할 일은 SKILL.md §2에 있다.
+- **명령은 `/usr/bin/python3`로 돌린다.** `sqlcipher3`는 깐 파이썬에서만 불린다. 그냥 `python3`라고 치면 Homebrew 파이썬이 잡힐 수 있다.
+- **Homebrew `sqlcipher`가 이미 있으면** 2번은 건너뛰어도 된다. 그대로 찾아 쓴다.
+- 애플 칩 맥, macOS 27에서 시험했다. **인텔 맥과 macOS 12.7은 지원 예정, 실제 맥 시험 대기**다.
+- **예전에 kakaocli로 설치했다면**: 만들어 둔 env 파일과 `KAKAO_ENV_FILE`은 그대로 쓴다. 바뀐 것은 `derive-key.py`·`recover-uid.py`·`pick-account-hash.sh`가 `kakao_db.py setup` 하나로 합쳐진 것이다. kakaocli는 두어도 되고 지워도 된다. 지울 때 Homebrew `sqlcipher`도 함께 지워지면 위 2번을 한다.
 - **화면 키보드를 안 쓰면 누름 기록 프로그램(`kakao-click-watch`)은 필요 없다.** 기본 설정 그대로 쓴다.
 - 맥의 손쉬운 사용 「화면 키보드」로 글자를 치는 사람만 [references/onscreen-keyboard.md](references/onscreen-keyboard.md)를 보고 계정 설정 `"osk": true`(계정 설정을 안 쓰면 환경변수 `KAKAO_OSK=1`)와 누름 기록기를 켠다.
-- 설치 확인: `python3 -m unittest discover -s tests`(카톡을 건드리지 않는다).
+- 설치 확인: `/usr/bin/python3 -m unittest discover -s tests`(카톡을 건드리지 않는다).
 - 에이전트를 새로 시작해야 스킬 목록에 나타난다. 「카톡 검색해줘」처럼 말했을 때 `kakaocli-skill`을 읽으면 설치된 것이다.
 - SKILL.md의 `scripts/...` 명령은 이 폴더(`~/skills/kakaocli-skill`)에서 실행한다.
 - 예전 이름 `kakaocli-auth`로 설치했다면: 폴더를 `kakaocli-skill`로 옮기고, 스킬 폴더의 `kakaocli-auth` 링크를 지운 뒤 위 `ln -s`로 다시 건다. 스크립트에 옛 경로(`.../kakaocli-auth/scripts`)를 적어 둔 곳도 바꾼다.
-- 지우기: 심볼릭 링크와 클론 폴더를 지우고, 설정 파일 `~/.config/kakaocli-skill/secrets.env`(열쇠가 들어 있다)도 지운다.
+- 지우기: 심볼릭 링크와 클론 폴더를 지우고, 설정 파일 `~/.config/kakaocli-skill/secrets.env`(열쇠가 들어 있다)도 지운다. 묶음은 `/usr/bin/python3 -m pip uninstall sqlcipher3`로 지운다.
 
 ## scripts/
 

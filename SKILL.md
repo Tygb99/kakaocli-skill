@@ -20,10 +20,14 @@ description: "맥 카카오톡의 로컬 DB에서 대화를 검색·조회·읽�
 | 준비물 | 어디서 |
 |---|---|
 | 맥 카카오톡(로그인한 상태) | App Store |
-| [Homebrew](https://brew.sh) | 없으면 brew.sh의 한 줄로 깐다. 이때 git과 `/usr/bin/python3`(3.9)이 든 「명령줄 도구」도 함께 깔린다 |
-| `sqlcipher` | `brew install sqlcipher` |
+| 애플 「명령줄 도구」(git과 `/usr/bin/python3`) | `xcode-select --install`. 이미 있으면 그렇다고 나온다 |
+| 파이썬 묶음 `sqlcipher3` 0.7.0 | `/usr/bin/python3 -m pip install --user sqlcipher3==0.7.0` |
 
-파이썬은 3.9 이상이면 되고 맥의 `/usr/bin/python3`로 충분하다. Xcode 앱과 pip 묶음은 필요 없다. Homebrew가 공식 지원하는 맥은 애플 칩·macOS 15 이상이다([설치 조건](https://docs.brew.sh/Installation)). 이 스킬의 설치도 그런 맥에서만 시험했다.
+Xcode 앱, Homebrew, kakaocli는 필요 없다.
+
+- **깐 파이썬과 돌리는 파이썬이 같아야 한다.** 묶음은 깐 파이썬에서만 불리므로 이 문서의 명령은 모두 `/usr/bin/python3`로 적었다. 그냥 `python3`라고 치면 Homebrew 파이썬이 잡힐 수 있다.
+- **Homebrew `sqlcipher`가 이미 있으면 묶음을 깔지 않아도 된다.** `sqlcipher3`, Homebrew `sqlcipher` 순서로 찾는다. 이 길에서는 파이썬 3.9 이상이면 아무것이나 된다.
+- 애플 칩 맥, macOS 27에서 시험했다. **인텔 맥과 macOS 12.7은 지원 예정, 실제 맥 시험 대기**다(맥 카카오톡은 macOS 12부터다).
 
 **시스템 설정 > 개인정보 보호 및 보안**에서 이 명령을 돌리는 앱(터미널 등)에 권한을 주고, 그 앱을 껐다 켠다:
 
@@ -48,18 +52,18 @@ description: "맥 카카오톡의 로컬 DB에서 대화를 검색·조회·읽�
 ## 2. 처음 설정 — 한 번
 
 ```bash
-python3 scripts/kakao_db.py setup
+/usr/bin/python3 scripts/kakao_db.py setup
 ```
 
 DB 파일과 내 계정을 찾고, 열쇠를 만들어 DB가 열리는지 본 뒤 `~/.config/kakaocli-skill/secrets.env`(권한 600)에 적는다. 이미 있는 파일이면 `KAKAO_` 세 줄만 바꾼다. 다른 곳에 두려면 먼저 `export KAKAO_ENV_FILE=<경로>`를 한다.
 
 계정 번호는 카톡 설정에 해시로만 남아 있어 0부터 맞춰 본다. 애플 M4에서 4초 걸렸고, 번호가 크거나 코어가 적으면 몇 분 걸릴 수 있다. 찾은 번호가 맞는지는 DB 파일 이름으로 확인한다(이름도 같은 값에서 정해진다).
 
-`python3 scripts/kakao_db.py status`는 무엇이 되어 있고 무엇이 빠졌는지 보여 준다. 막히면 이것부터 한다.
+`/usr/bin/python3 scripts/kakao_db.py status`는 무엇이 되어 있고 무엇이 빠졌는지 보여 준다. 막히면 이것부터 한다.
 
 | 나온 말 | 할 일 |
 |---|---|
-| `libsqlcipher를 못 찾았다` | `brew install sqlcipher` |
+| `sqlcipher3를 못 찾았다` | §1의 `sqlcipher3` 설치 줄을 그대로 하고, `/usr/bin/python3`로 돌린다 |
 | `읽을 권한이 없다` | §1의 전체 디스크 접근. 켠 뒤 그 앱을 껐다 켠다 |
 | `자료 폴더가 없다`·`DB 파일이 없다`·`계정 해시가 없다` | 맥 카카오톡에 로그인하고 친구 목록이 보이면 다시 한다 |
 | `계정 번호를 …까지 찾지 못했다` | 나온 `--max` 값으로 다시 한다. 20억까지 뒤져도 없던 사례가 kakaocli에 하나 있다([#16](https://github.com/silver-flight-group/kakaocli/issues/16)) |
@@ -70,17 +74,17 @@ DB 파일과 내 계정을 찾고, 열쇠를 만들어 DB가 열리는지 본 �
 ## 3. 읽기
 
 ```bash
-python3 scripts/kakao_db.py rooms                       # 방 목록(최근 순)
-python3 scripts/kakao_db.py rooms "<말>"                # 이름에 그 말이 든 방
-python3 scripts/kakao_db.py search "<말>" --since 30d   # 전체에서 검색. --room "<방>"이면 그 방에서만
-python3 scripts/kakao_db.py read "<방 이름 또는 chat id>" --since 24h
-python3 scripts/kakao_db.py "<SQL>"                     # 그 밖의 조회(§5)
+/usr/bin/python3 scripts/kakao_db.py rooms                       # 방 목록(최근 순)
+/usr/bin/python3 scripts/kakao_db.py rooms "<말>"                # 이름에 그 말이 든 방
+/usr/bin/python3 scripts/kakao_db.py search "<말>" --since 30d   # 전체에서 검색. --room "<방>"이면 그 방에서만
+/usr/bin/python3 scripts/kakao_db.py read "<방 이름 또는 chat id>" --since 24h
+/usr/bin/python3 scripts/kakao_db.py "<SQL>"                     # 그 밖의 조회(§5)
 ```
 
 - 최근 50개를 보여 준다(글은 옛 글부터). `--limit N`으로 늘리고, `--json`이면 `chat_id`·`log_id`(문자열)·`kst`·`name`·`me`·`type`·`text`를 준다. 시각은 모두 KST다.
 - 방 이름이 여럿에 걸리면 멈춘다. `rooms "<말>"`로 보고 chat id로 준다.
 - 이름 없는 단톡은 멤버 이름을 늘어놓는다. 남은 사람이 없는 방은 「(이름 없음)」이다.
-- 검색은 글 전체를 훑는다. 글 97만 개에서 보통 1초, 처음 한 번은 십몇 초 걸렸다.
+- 검색은 글 전체를 훑는다. 글 97만 개(DB 570MB)에서 보통 1초, DB가 메모리에 올라와 있지 않은 첫 번째는 16~25초 걸렸다. 멈춘 것이 아니니 기다린다.
 
 ---
 
@@ -117,7 +121,7 @@ WHERE m.chatId = <CHAT_ID>
 ORDER BY m.sentAt
 ```
 
-`python3 scripts/kakao_db.py "<SQL>"`로 돌린다. 결과는 값만 담긴 **2차원 배열 JSON**이라 컬럼명이 없다 — 순서로 받는다.
+`/usr/bin/python3 scripts/kakao_db.py "<SQL>"`로 돌린다. 결과는 값만 담긴 **2차원 배열 JSON**이라 컬럼명이 없다 — 순서로 받는다.
 
 - 오픈채팅 참여자는 방마다 닉네임이 다를 수 있다. `nickName`이 그 방 표시명이고, `displayName`/`friendNickName`은 내 주소록 기준이다. 위 `COALESCE` 순서가 실제 대화 표시에 가장 가깝다.
 - 같은 사람이 여러 행으로 잡히기도 한다(`PRIMARY KEY (userId, linkId)`, `linkId`는 오픈링크별).
@@ -166,8 +170,8 @@ ORDER BY m.sentAt
 
 ```bash
 # 방 전체 또는 KST 구간으로. 발신자 이름(NTUser 조인)·방ID·시각이 파일명/매니페스트에 붙는다.
-python3 scripts/extract-photos.py --chat-id <CHAT_ID> --out kakao_photos
-python3 scripts/extract-photos.py --since "<YYYY-MM-DD 00:00:00>" --until "<YYYY-MM-DD 23:59:59>"
+/usr/bin/python3 scripts/extract-photos.py --chat-id <CHAT_ID> --out kakao_photos
+/usr/bin/python3 scripts/extract-photos.py --since "<YYYY-MM-DD 00:00:00>" --until "<YYYY-MM-DD 23:59:59>"
 # 먼저 목록·만료여부만: --list-only   /  동영상까지: --include-video
 ```
 
@@ -261,7 +265,7 @@ FROM NTOpenLink o
 
 파이썬에서: `sys.path.insert(0, "<스킬>/scripts"); from kakao_db import derive_key, q` → `q(derive_key(), sql)`. 다른 DB(복제한 카톡 앱 등, §8-5)는 `query_db(<DB 경로>, <열쇠>, sql)`로 연다.
 
-`kakao_db`는 kakaocli `DatabaseReader.open`과 같은 순서(읽기 전용으로 열기 → `PRAGMA cipher_default_compatibility = 3`, 안 되면 4 → `PRAGMA KEY` → `sqlite_master` 확인)를 libsqlcipher로 이 프로세스 안에서 한다. 라이브러리가 Homebrew 기본 자리에 없으면 `KAKAO_SQLCIPHER_LIB`에 경로를 준다. SQL 결과는 값만 담긴 2차원 배열이고 NULL·BLOB은 `""`다. 질의 하나가 0.01초 안팎이다.
+`kakao_db`는 kakaocli `DatabaseReader.open`과 같은 순서(읽기 전용으로 열기 → `PRAGMA cipher_default_compatibility = 3`, 안 되면 4 → `PRAGMA KEY` → `sqlite_master` 확인)를 SQLCipher 라이브러리로 이 프로세스 안에서 한다. 라이브러리는 `sqlcipher3` 묶음의 확장 파일, Homebrew `sqlcipher` 순서로 찾고, 다른 파일을 쓰려면 `KAKAO_SQLCIPHER_LIB`에 경로를 준다. SQL 결과는 값만 담긴 2차원 배열이고 NULL·BLOB은 `""`다. 질의 하나가 0.01초 안팎이다.
 
 ---
 
@@ -272,28 +276,28 @@ FROM NTOpenLink o
 보내기는 이 파일 하나로 한다. 같은 앱에는 한 번에 하나만 보내고(잠금 파일 — 30초 넘게 앞 전송이 안 끝나면 `FAIL SEND_BUSY`), 그 방에 이 도구로 마지막에 보낸 글과 글자까지 같은 글은 다시 보내지 않는다(`SEND_DUPLICATE`, 종료 코드 3 — 일부러 또 보내려면 `--again`). 대상 카톡이 꺼져 있으면 뒤에서 켠다(프로필에 앱 경로가 있을 때).
 
 ```bash
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt              # 미리보기만(기본, 카톡 안 건드림)
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt --dry-run    # 넣었다 지우기만
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt --send
+/usr/bin/python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt              # 미리보기만(기본, 카톡 안 건드림)
+/usr/bin/python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt --dry-run    # 넣었다 지우기만
+/usr/bin/python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt --send
 # 사진·파일: --photo / --attach (여러 번 쓸 수 있다, --file과 섞어도 된다 — 적은 순서대로 보낸다, 이어진 사진 2장 이상은 「사진 N장」 묶음 하나, 이어진 파일 2개 이상은 한 번에 「N개 전송」)
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo a.jpg --attach report.pdf --dry-run
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo a.jpg --attach report.pdf --send
+/usr/bin/python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo a.jpg --attach report.pdf --dry-run
+/usr/bin/python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo a.jpg --attach report.pdf --send
 # 사진 여러 장을 「사진 N장」 묶음 하나로: --photo를 여러 번(열기 시트에서 함께 고른다 — 카톡이 앞으로 안 온다)
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo 1.jpg --photo 2.jpg --send
+/usr/bin/python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo 1.jpg --photo 2.jpg --send
 # 예전 --paste 호출도 같은 「파일전송」 길을 쓴다(클립보드·앞 앱 변경 없음)
 # 방 찾기(DB만 읽는다): 방 이름·1:1 상대 이름에 그 말이 든 방의 chat id·종류·창 제목
-python3 scripts/kakao-send.py --find "<말>"
+/usr/bin/python3 scripts/kakao-send.py --find "<말>"
 # --window를 안 주면 창 제목을 DB에서 읽는다. 창이 닫혀 있으면 연다(§8-2, --no-open이면 열지 않는다). 이번에 연 창은 끝나면 닫는다(--keep-open)
-python3 scripts/kakao-send.py --chat-id <CHAT_ID> --file msg.txt --send
-python3 scripts/kakao-send.py --chat-id <CHAT_ID> --open-only
+/usr/bin/python3 scripts/kakao-send.py --chat-id <CHAT_ID> --file msg.txt --send
+/usr/bin/python3 scripts/kakao-send.py --chat-id <CHAT_ID> --open-only
 # 카톡 앱을 둘 쓸 때(§8-5): 계정 설정 이름으로 고른다
-python3 scripts/kakao-send.py --profile <이름> --chat-id <CHAT_ID> --file msg.txt --send
+/usr/bin/python3 scripts/kakao-send.py --profile <이름> --chat-id <CHAT_ID> --file msg.txt --send
 # 그 방의 공지 읽기(§8-7) — 시킬 때만
-python3 scripts/kakao-send.py --chat-id <CHAT_ID> --notice
+/usr/bin/python3 scripts/kakao-send.py --chat-id <CHAT_ID> --notice
 # 답장(§8-3)·멘션(§8-4): --file 하나와만
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file reply.txt --reply-to <원글 logId> --send
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt --mention "<그 방에 보이는 이름>" --dry-run
-python3 scripts/kakao-send.py --chat-id <CHAT_ID> --file msg.txt --mention-user <그 사람 USER_ID> --send
+/usr/bin/python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file reply.txt --reply-to <원글 logId> --send
+/usr/bin/python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt --mention "<그 방에 보이는 이름>" --dry-run
+/usr/bin/python3 scripts/kakao-send.py --chat-id <CHAT_ID> --file msg.txt --mention-user <그 사람 USER_ID> --send
 ```
 
 `--file`은 **보낼 글이 든 텍스트 파일**이다. 파일 자체를 보내려면 `--attach`를 쓴다.
