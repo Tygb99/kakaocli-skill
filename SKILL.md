@@ -1,36 +1,38 @@
 ---
 name: kakaocli-skill
-description: "macOS kakaocli로 카카오톡 로컬 DB의 대화를 검색·조회·읽기. 톡방·오픈채팅 검색, 보낸 사람 이름 붙이기, kakaocli 인증 실패(auth·PRAGMA key), 느린 조회, 답장 대상 판정(threadId), 카톡 보내기·답장(일반 채팅)/댓글(오픈채팅)·사진·여러 파일·동영상(kakao-send.py)에 쓴다."
+description: "맥 카카오톡의 로컬 DB에서 대화를 검색·조회·읽기(kakaocli를 깔지 않아도 된다). 처음 설정, 톡방·오픈채팅 검색, 보낸 사람 이름 붙이기, 열쇠 오류(PRAGMA key), 느린 조회, 답장 대상 판정(threadId), 카톡 보내기·답장(일반 채팅)/댓글(오픈채팅)·사진·여러 파일·동영상(kakao-send.py)에 쓴다."
 ---
 
-# kakaocli 인증
+# 맥 카카오톡 읽기·보내기
 
 > **본인 책임으로 쓴다.** 카카오가 공식 지원하지 않는 방법(로컬 DB 복호화, 손쉬운 사용으로 화면 조작)이다. 결과는 사용자 본인 책임이다.
 > 카톡 메시지 서버와 직접 통신하지 않는다: 읽기는 이 맥의 DB 파일만, 보내기는 진짜 카톡 앱 입력칸에 넣고 전송 단추를 누른다. LOCO 프로토콜을 흉내 내지 않으므로(알려진 정지 경험담은 그 경우다) 서버가 이 방식을 따로 알아챌 길은 사실상 없다고 본다. 남는 위험은 사람에게도 같은 스팸 기준(짧은 시간에 같은 글을 많이)이다 — 자동 반복 전송을 만들지 않는다.
 > 대화에는 상대방의 개인정보가 들어 있다. 필요한 만큼만 읽고, 밖으로 옮기거나 공개할 때 주의한다.
 
-kakaocli는 카카오톡의 암호화된 로컬 SQLite(SQLCipher)를 읽는다. 키는 **기기 UUID + 카카오 user ID**에서 유도되는데, **user ID 자동탐지가 깨져 있다.** 그걸 우회하는 게 이 문서의 전부다.
+맥 카카오톡은 대화를 암호화된 로컬 DB(SQLCipher)에 둔다. 열쇠는 **기기 UUID + 카카오 user ID**에서 정해진다. `scripts/kakao_db.py`가 둘을 찾아 열쇠를 만들고, DB를 읽기 전용으로 연다. 열쇠 만드는 법은 [kakaocli](https://github.com/silver-flight-group/kakaocli)(MIT)에서 가져왔다([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). **kakaocli 프로그램은 필요 없다.**
 
-전제: macOS, 카카오톡 데스크톱 설치·로그인 상태, python3 3.9 이상. 읽기 명령은 카카오톡 창이 떠 있지 않아도 된다. 아래 `scripts/...` 명령은 이 스킬 폴더에서 실행한다.
+아래 `scripts/...` 명령은 이 스킬 폴더에서 실행한다. 읽기는 카카오톡 창이 떠 있지 않아도 된다.
 
 ---
 
 ## 1. 설치와 권한
 
-```bash
-brew install silver-flight-group/tap/kakaocli
-```
+| 준비물 | 어디서 |
+|---|---|
+| 맥 카카오톡(로그인한 상태) | App Store |
+| [Homebrew](https://brew.sh) | 없으면 brew.sh의 한 줄로 깐다. 이때 git과 `/usr/bin/python3`(3.9)이 든 「명령줄 도구」도 함께 깔린다 |
+| `sqlcipher` | `brew install sqlcipher` |
 
-sqlcipher를 함께 깔고 소스에서 빌드한다.
+파이썬은 3.9 이상이면 되고 맥의 `/usr/bin/python3`로 충분하다. Xcode 앱과 pip 묶음은 필요 없다. Homebrew가 공식 지원하는 맥은 애플 칩·macOS 15 이상이다([설치 조건](https://docs.brew.sh/Installation)). 이 스킬의 설치도 그런 맥에서만 시험했다.
 
-**시스템 설정 > 개인정보 보호 및 보안**에서 터미널 앱에 권한을 준다:
+**시스템 설정 > 개인정보 보호 및 보안**에서 이 명령을 돌리는 앱(터미널 등)에 권한을 주고, 그 앱을 껐다 켠다:
 
-- **전체 디스크 접근** — 모든 명령에 필요
-- **손쉬운 사용** — `send`, `inspect`, 보내기 스크립트(§8)에만 필요. 보내기는 스크립트를 띄운 프로그램에 이 권한이 있어야 한다
+- **전체 디스크 접근** — 읽기에 필요
+- **손쉬운 사용** — 보내기(§8)에만 필요. 보내기 스크립트를 띄운 프로그램에 이 권한이 있어야 한다
 
 권한 부여는 사용자가 직접 해야 한다. 에이전트가 대신 켤 수 없다.
 
-**설치는 여기까지다.** 화면 키보드로 글자를 치지 않으면 누름 기록 프로그램(`kakao-click-watch`)은 깔지 않는다. 맥의 손쉬운 사용 「화면 키보드」를 눌러 글자를 치는 사용자만 [references/onscreen-keyboard.md](references/onscreen-keyboard.md)를 읽고 설정(`osk`)을 켠다. 기본은 꺼짐이다.
+**그다음 §2의 `setup` 한 번이면 끝이다.** 화면 키보드로 글자를 치지 않으면 누름 기록 프로그램(`kakao-click-watch`)은 깔지 않는다. 맥의 손쉬운 사용 「화면 키보드」를 눌러 글자를 치는 사용자만 [references/onscreen-keyboard.md](references/onscreen-keyboard.md)를 읽고 설정(`osk`)을 켠다. 기본은 꺼짐이다.
 
 다른 참고 문서도 필요할 때만 연다:
 
@@ -43,76 +45,52 @@ sqlcipher를 함께 깔고 소스에서 빌드한다.
 
 ---
 
-## 2. `kakaocli auth`는 실패한다 — 정상이다
+## 2. 처음 설정 — 한 번
 
-```
-User ID: auto-detection failed
-  Candidates from AlertKakaoIDsList: 25411718, 344940307, 388584983, 366369712
-No candidate user ID produced a valid key.
+```bash
+python3 scripts/kakao_db.py setup
 ```
 
-**후보 4개는 누구 기기에서나 똑같이 나온다.** 시스템/알림 발신자 ID라서 그렇다. 하나씩 `--user-id`로 넣어봐야 전부 실패한다.
+DB 파일과 내 계정을 찾고, 열쇠를 만들어 DB가 열리는지 본 뒤 `~/.config/kakaocli-skill/secrets.env`(권한 600)에 적는다. 이미 있는 파일이면 `KAKAO_` 세 줄만 바꾼다. 다른 곳에 두려면 먼저 `export KAKAO_ENV_FILE=<경로>`를 한다.
 
-업스트림 이슈: [#14](https://github.com/silver-flight-group/kakaocli/issues/14) (증상 전반), [#4](https://github.com/silver-flight-group/kakaocli/issues/4) (브루트포스 타임아웃이 짧다 — 근본 원인), [#16](https://github.com/silver-flight-group/kakaocli/issues/16) (20억까지 뒤져도 못 찾은 사례, closed)
+계정 번호는 카톡 설정에 해시로만 남아 있어 0부터 맞춰 본다. 애플 M4에서 4초 걸렸고, 번호가 크거나 코어가 적으면 몇 분 걸릴 수 있다. 찾은 번호가 맞는지는 DB 파일 이름으로 확인한다(이름도 같은 값에서 정해진다).
 
-`status`가 `App installed: No`라고 해도 무시한다. 한국어 환경은 앱 이름이 `/Applications/카카오톡.app`인데 코드가 `KakaoTalk.app` 경로를 하드코딩해서 그렇다. 나머지는 전부 번들 ID(`com.kakao.KakaoTalkMac`)로 찾으므로 조회에는 영향이 없다. 영향받는 건 이 표시 한 줄과, 카카오톡이 꺼져 있을 때 `send`가 자동 실행해주는 `launch()`뿐이다. 올려둔 이슈: [#22](https://github.com/silver-flight-group/kakaocli/issues/22)
+`python3 scripts/kakao_db.py status`는 무엇이 되어 있고 무엇이 빠졌는지 보여 준다. 막히면 이것부터 한다.
 
-**앱 이름을 바꾸지 말 것.** 앱 업데이트가 원래 이름으로 재설치해 두 벌이 남는다. 자동 실행이 꼭 필요하면 심볼릭 링크로 우회한다: `sudo ln -s /Applications/카카오톡.app /Applications/KakaoTalk.app`
+| 나온 말 | 할 일 |
+|---|---|
+| `libsqlcipher를 못 찾았다` | `brew install sqlcipher` |
+| `읽을 권한이 없다` | §1의 전체 디스크 접근. 켠 뒤 그 앱을 껐다 켠다 |
+| `자료 폴더가 없다`·`DB 파일이 없다`·`계정 해시가 없다` | 맥 카카오톡에 로그인하고 친구 목록이 보이면 다시 한다 |
+| `계정 번호를 …까지 찾지 못했다` | 나온 `--max` 값으로 다시 한다. 20억까지 뒤져도 없던 사례가 kakaocli에 하나 있다([#16](https://github.com/silver-flight-group/kakaocli/issues/16)) |
+| `PRAGMA key 실패` | 카톡을 다시 깔았거나 계정·기기가 바뀌었다. `setup`을 다시 한다 |
 
 ---
 
-## 3. user ID 복구 — 브루트포스
-
-`DeviceInfo.swift`의 Strategy 3은 plist에 있는 `DESIGNATEDFRIENDSREVISION:<sha512hex>` 키에서 `sha512(str(userId))`의 원본을 0~10억 범위로 되찾으려 한다. 로직은 맞는데 **싱글스레드 + 10초 타임아웃**이라 도달 전에 포기한다.
-
-멀티코어로 다시 돌리면 몇 초면 끝난다.
-
-### 3-1. 해시 꺼내기
+## 3. 읽기
 
 ```bash
-ls ~/Library/Containers/com.kakao.KakaoTalkMac/Data/Library/Preferences/
-# com.kakao.KakaoTalkMac.<대문자 HEX>.plist 를 찾는다
-
-plutil -p "<위 plist 경로>" | grep -o 'DESIGNATEDFRIENDSREVISION:[0-9a-f]*'
+python3 scripts/kakao_db.py rooms                       # 방 목록(최근 순)
+python3 scripts/kakao_db.py rooms "<말>"                # 이름에 그 말이 든 방
+python3 scripts/kakao_db.py search "<말>" --since 30d   # 전체에서 검색. --room "<방>"이면 그 방에서만
+python3 scripts/kakao_db.py read "<방 이름 또는 chat id>" --since 24h
+python3 scripts/kakao_db.py "<SQL>"                     # 그 밖의 조회(§5)
 ```
 
-보통 두 개가 나온다. 하나는 `sha512("0")`(빈 계정)이라 버린다 — 눈으로 대조하지 말고 `scripts/pick-account-hash.sh "<plist 경로>"`를 쓴다: 빈 계정을 제외해 정확히 1개가 남으면 그 해시를 출력하고 exit 0, 0개나 2개 이상이면 exit 2다. `kakaocli status`의 `Account hash:` 앞부분과 같아야 한다.
-
-### 3-2. 원본 찾기
-
-```bash
-python3 scripts/recover-uid.py <sha512hex>
-```
-
-못 찾으면 범위를 늘린다(두 번째 인자, 기본 20억).
+- 최근 50개를 보여 준다(글은 옛 글부터). `--limit N`으로 늘리고, `--json`이면 `chat_id`·`log_id`(문자열)·`kst`·`name`·`me`·`type`·`text`를 준다. 시각은 모두 KST다.
+- 방 이름이 여럿에 걸리면 멈춘다. `rooms "<말>"`로 보고 chat id로 준다.
+- 이름 없는 단톡은 멤버 이름을 늘어놓는다. 남은 사람이 없는 방은 「(이름 없음)」이다.
+- 검색은 글 전체를 훑는다. 글 97만 개에서 보통 1초, 처음 한 번은 십몇 초 걸렸다.
 
 ---
 
-## 4. 키는 직접 유도한다
+## 4. 열쇠를 다루는 법
 
-user ID를 알아도 끝이 아니다:
+**열쇠·user ID·기기 UUID를 화면에 찍거나 명령줄 인자로 넘기지 않는다.** 인자는 실행되는 동안 `ps`·`pgrep -f`·활동 모니터에 보이고, 그 출력을 본 에이전트의 세션 기록에 남는다. 이 스킬의 읽기 명령은 셋을 출력하지도, 다른 프로그램에 넘기지도 않는다. 프로세스를 찾을 땐 `pgrep -l`·`ps -o pid,comm`처럼 명령줄을 안 보는 꼴을 쓴다.
 
-- `auth --user-id <ID>`는 되지만, **`chats` / `search` / `messages`는 `--user-id`를 안 받는다.** 자동탐지를 다시 돌려서 또 실패한다.
-- `auth --verbose`의 `Secure key:`는 **`...`로 잘려서 출력된다.** 복사해 써도 `PRAGMA key failed`가 난다.
+**kakaocli를 이미 깔아 둔 맥에서도 `kakaocli … --key`로 읽지 않는다.** kakaocli는 열쇠를 인자로만 받는다.
 
-그래서 키를 직접 계산해 `--key`로 넘긴다. `KeyDerivation.swift`를 그대로 포팅한 스크립트가 있다.
-
-```bash
-UUID=$(kakaocli status | awk -F': *' '/Device UUID/{print $2}')
-KEY=$(python3 scripts/derive-key.py "$UUID" <USER_ID>)
-
-kakaocli chats   --key "$KEY" --limit 50
-kakaocli search  "검색어" --key "$KEY" --limit 50 --json
-kakaocli messages --chat-id <ID> --key "$KEY" --limit 3000 --json
-```
-
-**키와 토큰은 절대 출력하지 않는다.** 변수로만 넘긴다.
-
-**위 `--key` 명령은 열쇠가 맞는지 처음 확인할 때만 쓴다. 평소 조회·감시는 §7의 `kakao_db.py`로 한다.** kakaocli는 열쇠를 `--key` 인자로만 받는다(환경변수·파일·stdin으로 받는 길이 없다 — `QueryCommand.swift`의 `@Option key`). 인자는 프로세스 명령줄이라 kakaocli가 도는 동안 `ps`·`pgrep -f`·`pgrep -fl`·활동 모니터에 열쇠 전문이 보이고, 그 출력을 본 에이전트의 세션 기록에 남는다(2026-11-25 몇 초마다 조회하는 감시의 `kakaocli query … --key`가 다른 에이전트의 `pgrep -fl KakaoTalk` 출력에 찍혔다). 프로세스를 찾을 땐 `pgrep -l`·`ps -o pid,comm`처럼 명령줄을 안 보는 꼴을 쓴다.
-
-키는 난수가 아니라 **UUID + user ID에서 결정적으로 유도된다 — 매번 같은 값이고, 무효화 수단은 사실상 카카오톡 재설치(UUID 변경)뿐이다.** "일회용이니 찍혀도 된다"는 성립하지 않는다.
-
-**`--key`를 안 받는 명령에 넘기지 마라 — usage 에러가 `error: unrecognized arguments: --key <키 전문>`처럼 키 전문을 그대로 출력한다.** 스크립트마다 인자가 다르다: `derive-key.py`는 위치 인자, `extract-photos.py`는 `--user-id`, kakaocli 하위명령은 `--key`. 확신 없으면 `-h`부터.
+열쇠는 난수가 아니라 **UUID + user ID에서 결정적으로 유도된다 — 매번 같은 값이고, 무효화 수단은 사실상 카카오톡 재설치(UUID 변경)뿐이다.** "일회용이니 찍혀도 된다"는 성립하지 않는다.
 
 키가 화면에 찍혔으면 세션 로그도 오염된 것이다. 해당 에이전트의 세션 로그(`~/.claude/projects/<프로젝트>/<세션ID>.jsonl`, `~/.codex/sessions/...`, `~/.omo/agent/sessions/...`)에서 키 hex를 `sed -i '' -E 's/<키 앞 12자>[0-9a-f]+/[REDACTED-KEY]/g'`로 치환하고, 키 **중간 구간** 문자열로 재검색해 0건을 확인한다(앞자리만 검색하면 방금 친 명령어의 패턴 조각에 걸린다).
 
@@ -120,19 +98,13 @@ kakaocli messages --chat-id <ID> --key "$KEY" --limit 3000 --json
 
 ## 5. 조회할 때 알아둘 것
 
-### 시각은 UTC다
+### DB의 시각은 UTC다
 
-JSON의 `timestamp`는 `YYYY-MM-DDTHH:MM:SSZ` 형식이다. **`Z`를 무시하고 그대로 읽으면 9시간 어긋난다.** KST로 바꿔서 보고한다.
+`rooms`·`search`·`read`는 KST로 바꿔 보여 준다. SQL로 직접 읽을 때 `sentAt`은 unix epoch(UTC)라 **그대로 읽으면 9시간 어긋난다.** `datetime(m.sentAt,'unixepoch','+9 hours')`로 바꾼다.
 
-```python
-kst = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ") + timedelta(hours=9)
-```
+### 보낸 사람 이름
 
-텍스트 출력(`--json` 없이)은 로컬 시각으로 보여주므로 둘을 섞어 쓰면 헷갈린다. **하나로 통일한다.**
-
-### 보낸 사람 이름은 SQL로 붙인다
-
-`messages` / `search`가 발신자를 `Unknown`으로 보여주는 건 조인을 안 해서일 뿐, **이름은 이미 DB에 있다.** `NTUser`에 오픈채팅 참여자까지 들어 있고 `NTChatMessage.authorId`로 그대로 걸린다.
+`search`·`read`는 이름을 붙여 준다. SQL로 직접 붙일 때는 `NTUser`를 쓴다. `NTUser`에 오픈채팅 참여자까지 들어 있고 `NTChatMessage.authorId`로 그대로 걸린다.
 
 ```sql
 SELECT datetime(m.sentAt,'unixepoch','+9 hours') AS kst,
@@ -145,9 +117,8 @@ WHERE m.chatId = <CHAT_ID>
 ORDER BY m.sentAt
 ```
 
-`python3 scripts/kakao_db.py "<SQL>"`(§7, 열쇠를 명령줄에 싣지 않는다)로 돌린다. 결과는 값만 담긴 **2차원 배열 JSON**이라 컬럼명이 없다 — 순서로 받는다.
+`python3 scripts/kakao_db.py "<SQL>"`로 돌린다. 결과는 값만 담긴 **2차원 배열 JSON**이라 컬럼명이 없다 — 순서로 받는다.
 
-- `sentAt`은 unix epoch. `'+9 hours'`로 SQL 안에서 KST 변환이 끝난다(§ 시각 항목의 UTC 함정을 피할 수 있다).
 - 오픈채팅 참여자는 방마다 닉네임이 다를 수 있다. `nickName`이 그 방 표시명이고, `displayName`/`friendNickName`은 내 주소록 기준이다. 위 `COALESCE` 순서가 실제 대화 표시에 가장 가깝다.
 - 같은 사람이 여러 행으로 잡히기도 한다(`PRIMARY KEY (userId, linkId)`, `linkId`는 오픈링크별).
 
@@ -155,7 +126,7 @@ ORDER BY m.sentAt
 
 ### 방 이름
 
-`chats`가 방 이름을 `(unknown)`으로 보여줘도 DB로 충분하다. 오픈채팅 방 이름은 `NTOpenLink.linkName`에 있다(§6 「방 목록을 다시 뽑을 때」 SQL). 방을 특정할 땐 이름 대신 `chat_id`를 쓰고, `search`는 방 이름 없이 전 대화를 뒤진다.
+오픈채팅 방 이름은 `NTOpenLink.linkName`, 1:1은 상대의 `NTUser` 이름, 이름 없는 단톡은 `NTChatRoom.displayMemberIds`(바이너리 plist)의 멤버에서 온다. `rooms`가 알아서 붙인다. 방을 특정할 땐 이름보다 `chat_id`가 확실하다.
 
 ### 조인은 메시지를 복제한다 — `logId`로 묶어라
 
@@ -198,8 +169,6 @@ ORDER BY m.sentAt
 python3 scripts/extract-photos.py --chat-id <CHAT_ID> --out kakao_photos
 python3 scripts/extract-photos.py --since "<YYYY-MM-DD 00:00:00>" --until "<YYYY-MM-DD 23:59:59>"
 # 먼저 목록·만료여부만: --list-only   /  동영상까지: --include-video
-# ⚠️ 이 스크립트는 --key를 안 받는다. 키는 KAKAO_DB_KEY(§7)를 쓰고, 없으면 --user-id <USER_ID>(또는 KAKAO_USER_ID)로 내부에서 유도한다.
-#    --key를 붙이면 usage 에러에 키 전문이 찍힌다(§4).
 ```
 
 파일명 `{KST}_{발신자}_{logId}_{i}.jpg`, `manifest.csv`에 `kst,chatId,sender,logId,idx,http,file,url`을 기록한다.
@@ -211,11 +180,9 @@ python3 scripts/extract-photos.py --since "<YYYY-MM-DD 00:00:00>" --until "<YYYY
 - `authorId` → `NTUser` 조인은 §"조인은 메시지를 복제한다"의 `linkId` 함정과 무관하다(여기선 서브쿼리 `LIMIT 1`).
 - 만료 여부는 `--list-only`로 먼저 본다(스크립트가 410을 표시한다).
 
-### `messages`는 `text`가 없는 행을 섞어 준다
+### 글이 없는 행이 섞여 있다
 
-사진·입퇴장·시스템 메시지는 `text`가 `null`이다. `r.get('text') or ''`로 받는다. 안 그러면 `KeyError`로 죽는다.
-
-`{"feedType":...}` 형태의 JSON 문자열이 그대로 본문에 들어있는 행도 있다. 시스템 이벤트다.
+사진·입퇴장·시스템 메시지는 `message`가 비어 있다(`--json`의 `text`는 `""`). `{"feedType":...}` JSON이 본문에 그대로 든 행은 시스템 이벤트다. `read`는 각각 「[사진]」·「[알림]」처럼 보여 준다.
 
 ### 검색은 전 대화 대상이다
 
@@ -223,7 +190,7 @@ python3 scripts/extract-photos.py --since "<YYYY-MM-DD 00:00:00>" --until "<YYYY
 
 ### 큰 숫자는 문자열로 받는다
 
-`chatId`·`logId`·`authorId`·`userId`는 2^53을 넘는 경우가 많다. `query` 결과 JSON을 JavaScript `JSON.parse`로 받으면 끝자리가 반올림되고(예: 가짜 값 `18400000000000001` → `18400000000000000`), 그 값으로 다시 조회하면 **오류 없이 0건**이 나와 「방이 비었다」로 오판한다. SQL에서 `CAST(chatId AS TEXT)`, `CAST(m.logId AS TEXT)`처럼 문자열로 받는다. 파이썬 `json`은 정수를 그대로 받으니 괜찮다.
+`chatId`·`logId`·`authorId`·`userId`는 2^53을 넘는 경우가 많다. SQL 결과 JSON을 JavaScript `JSON.parse`로 받으면 끝자리가 반올림되고(예: 가짜 값 `18400000000000001` → `18400000000000000`), 그 값으로 다시 조회하면 **오류 없이 0건**이 나와 「방이 비었다」로 오판한다. SQL에서 `CAST(chatId AS TEXT)`, `CAST(m.logId AS TEXT)`처럼 문자열로 받는다. 파이썬 `json`은 정수를 그대로 받으니 괜찮고, `rooms`·`search`·`read`의 `--json`은 이미 문자열로 준다.
 
 ### 보내는 중인 글은 임시 줄로 먼저 생긴다
 
@@ -261,20 +228,17 @@ ORDER BY m.sentAt
 
 ## 6. 이 기기의 값은 `LOCAL.md`에 둔다
 
-복구한 user ID, 자주 보는 방의 chatId, 방 운영 메모처럼 **그 기기·그 사람에게만 해당하는 값은 이 스킬 폴더의 `LOCAL.md`에 적는다.** `.gitignore`에 들어 있어 저장소에는 올라가지 않는다. 있으면 조회 전에 먼저 읽는다.
+자주 보는 방의 chatId, 방 운영 메모처럼 **그 기기·그 사람에게만 해당하는 값은 이 스킬 폴더의 `LOCAL.md`에 적는다.** `.gitignore`에 들어 있어 저장소에는 올라가지 않는다. 있으면 조회 전에 먼저 읽는다.
 
 `LOCAL.md`에 둘 만한 것:
 
 ```
-User ID       : <recover-uid.py로 찾은 값>
-env 파일      : <§7의 secrets.env 경로>
+설정 파일     : <기본 자리가 아니면 그 경로(§7)>
 자주 쓰는 방  : | 방 | linkId | chatId |
 운영 메모     : 방별 공개하지 않는 기준·승인 절차
 ```
 
-user ID는 계정이 바뀌지 않는 한 그대로다. 카카오톡을 재설치하거나 기기를 옮기면 UUID가 바뀌므로 키를 다시 유도한다.
-
-방 목록을 다시 뽑을 때(이름은 `NTOpenLink`에 있다):
+user ID와 열쇠는 적지 않는다(설정 파일에 있다). 방 목록은 `rooms`로 뽑고, 오픈채팅의 `linkId`까지 필요하면:
 
 ```sql
 SELECT o.linkId, o.linkName,
@@ -284,51 +248,20 @@ FROM NTOpenLink o
 
 ---
 
-## 7. 빠른 조회 — 열쇠·DB 경로를 env에 두고 `--db`를 넘겨라
+## 7. 설정 파일과 파이썬에서 쓰기
 
-한 기기에서 잰 값: 열쇠를 매번 만들면 `kakaocli status`가 15~60초 걸린다(User ID 자동탐지가 후보 4개를 다 돌고 실패한다). `kakaocli query`에 `--db`를 안 주면 DB 파일을 찾느라 `SELECT 1`도 약 11초다. **열쇠와 DB 경로를 미리 적어 두고 `--db`를 주면 둘 다 0.1초 안팎이다.**
+스크립트(`kakao_db.py`, `kakao-send.py`, `extract-photos.py`)는 `KAKAO_DB_KEY`·`KAKAO_DB_PATH`·`KAKAO_USER_ID`를 값마다 이 순서로 찾는다:
 
-### 7-1. env 파일 만들기 (한 번)
+1. 환경변수
+2. `KAKAO_ENV_FILE`이 가리키는 파일, 없으면 `~/.config/kakaocli-skill/secrets.env`(`setup`이 만든 것)
 
-위치는 정해져 있지 않다 — 사용자가 고른다. 예: `~/.config/<이름>/secrets.env`, 권한 600. DB 파일 이름은 `kakaocli status`의 `Database name:`이다.
+- 열쇠가 없고 user ID만 있으면 그때마다 만든다. DB 경로가 없거나 그 파일이 없으면 카톡 자료 폴더에서 가장 최근에 바뀐 DB를 쓴다.
+- **예전에 kakaocli로 만든 설정 파일은 그대로 쓴다.** 이름과 값이 같다.
+- 설정 파일에는 열쇠 전문이 있다. 저장소·로그·화면에 내지 않는다(§4).
 
-```bash
-ENVF=~/.config/<이름>/secrets.env
-mkdir -p "$(dirname "$ENVF")"; touch "$ENVF"; chmod 600 "$ENVF"
-cp "$ENVF" "$ENVF.bak-$(date +%Y%m%d)"                      # 바꾸기 전 백업
-sed -i '' '/^KAKAO_DB_KEY=/d;/^KAKAO_DB_PATH=/d;/^KAKAO_USER_ID=/d' "$ENVF"   # 예전 줄 지우기
+파이썬에서: `sys.path.insert(0, "<스킬>/scripts"); from kakao_db import derive_key, q` → `q(derive_key(), sql)`. 다른 DB(복제한 카톡 앱 등, §8-5)는 `query_db(<DB 경로>, <열쇠>, sql)`로 연다.
 
-UID_=<USER_ID>
-ST=$(kakaocli status)
-UUID=$(printf '%s\n' "$ST" | awk -F': *' '/Device UUID/{print $2}')
-DBNAME=$(printf '%s\n' "$ST" | awk -F': *' '/Database name/{print $2}')
-DB="$HOME/Library/Containers/com.kakao.KakaoTalkMac/Data/Library/Application Support/com.kakao.KakaoTalkMac/$DBNAME"
-KEY=$(python3 scripts/derive-key.py "$UUID" "$UID_")
-[ -f "$DB" ] && printf 'KAKAO_DB_KEY=%s\nKAKAO_DB_PATH="%s"\nKAKAO_USER_ID=%s\n' "$KEY" "$DB" "$UID_" >> "$ENVF"
-unset KEY
-awk -F= '/^KAKAO_DB_KEY=/{print "key length", length($2)}' "$ENVF"   # 256이면 맞다. 파일을 cat 하지 않는다
-```
-
-### 7-2. 쓰기
-
-스크립트(`kakao_db.py`, `kakao-send.py`, `extract-photos.py`)는 값마다 **환경변수 → `KAKAO_ENV_FILE`이 가리키는 파일** 순서로 `KAKAO_DB_KEY`·`KAKAO_DB_PATH`·`KAKAO_USER_ID`를 찾는다. 열쇠가 없으면 예전처럼 `kakaocli status`로 만든다(느리다).
-
-```bash
-export KAKAO_ENV_FILE=~/.config/<이름>/secrets.env
-python3 scripts/kakao_db.py "SELECT count(*) FROM NTChatMessage"   # 결과 JSON, 걸린 시간은 stderr
-```
-
-파이썬에서: `sys.path.insert(0, "<스킬>/scripts"); from kakao_db import derive_key, q` → `q(derive_key(), sql)`.
-
-다른 DB(복제한 카톡 앱 등, §8-5)는 `query_db(<DB 경로>, <열쇠>, sql)`로 연다.
-
-`kakao_db`는 kakaocli를 부르지 않는다. kakaocli `DatabaseReader.open`과 같은 순서(읽기 전용으로 열기 → `PRAGMA cipher_default_compatibility = 3`, 안 되면 4 → `PRAGMA KEY` → `sqlite_master` 확인)를 libsqlcipher(`brew install sqlcipher`, kakaocli가 링크하는 그 라이브러리 — 다른 곳이면 `KAKAO_SQLCIPHER_LIB`)로 이 프로세스 안에서 해서 열쇠가 명령줄에 실리지 않는다(§4). 결과도 `kakaocli query`와 같다 — 값만 담긴 2차원 배열, NULL·BLOB은 `""`(2026-11-25 두 DB에서 질의 6개씩 대조해 모두 같았다). 프로세스를 띄우지 않아 질의 하나가 0.01초 안팎이다.
-
-**셸에서 `kakaocli query·search·messages·chats`를 `--key`와 함께 부르지 않는다.** 검색·방 목록·메시지도 §5의 SQL을 `kakao_db.py`로 돌린다.
-
-- env 파일에는 열쇠 전문이 있다. 저장소·로그·화면에 내지 않는다(§4와 같다).
-- 카카오톡 재설치·기기 변경·계정 변경으로 열쇠가 바뀌면 질의가 `PRAGMA key 실패`로 끝난다 → 7-1을 다시 한다.
-- `KAKAO_DB_PATH`가 없거나 그 파일이 없으면 `kakaocli status`의 `Database name:`으로 찾는다(느리다).
+`kakao_db`는 kakaocli `DatabaseReader.open`과 같은 순서(읽기 전용으로 열기 → `PRAGMA cipher_default_compatibility = 3`, 안 되면 4 → `PRAGMA KEY` → `sqlite_master` 확인)를 libsqlcipher로 이 프로세스 안에서 한다. 라이브러리가 Homebrew 기본 자리에 없으면 `KAKAO_SQLCIPHER_LIB`에 경로를 준다. SQL 결과는 값만 담긴 2차원 배열이고 NULL·BLOB은 `""`다. 질의 하나가 0.01초 안팎이다.
 
 ---
 
@@ -339,15 +272,14 @@ python3 scripts/kakao_db.py "SELECT count(*) FROM NTChatMessage"   # 결과 JSON
 보내기는 이 파일 하나로 한다. 같은 앱에는 한 번에 하나만 보내고(잠금 파일 — 30초 넘게 앞 전송이 안 끝나면 `FAIL SEND_BUSY`), 그 방에 이 도구로 마지막에 보낸 글과 글자까지 같은 글은 다시 보내지 않는다(`SEND_DUPLICATE`, 종료 코드 3 — 일부러 또 보내려면 `--again`). 대상 카톡이 꺼져 있으면 뒤에서 켠다(프로필에 앱 경로가 있을 때).
 
 ```bash
-export KAKAO_ENV_FILE=~/.config/<이름>/secrets.env
 python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt              # 미리보기만(기본, 카톡 안 건드림)
 python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt --dry-run    # 넣었다 지우기만
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt --me <USER_ID> --send
+python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt --send
 # 사진·파일: --photo / --attach (여러 번 쓸 수 있다, --file과 섞어도 된다 — 적은 순서대로 보낸다, 이어진 사진 2장 이상은 「사진 N장」 묶음 하나, 이어진 파일 2개 이상은 한 번에 「N개 전송」)
 python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo a.jpg --attach report.pdf --dry-run
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo a.jpg --attach report.pdf --me <USER_ID> --send
+python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo a.jpg --attach report.pdf --send
 # 사진 여러 장을 「사진 N장」 묶음 하나로: --photo를 여러 번(열기 시트에서 함께 고른다 — 카톡이 앞으로 안 온다)
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo 1.jpg --photo 2.jpg --me <USER_ID> --send
+python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --photo 1.jpg --photo 2.jpg --send
 # 예전 --paste 호출도 같은 「파일전송」 길을 쓴다(클립보드·앞 앱 변경 없음)
 # 방 찾기(DB만 읽는다): 방 이름·1:1 상대 이름에 그 말이 든 방의 chat id·종류·창 제목
 python3 scripts/kakao-send.py --find "<말>"
@@ -359,8 +291,8 @@ python3 scripts/kakao-send.py --profile <이름> --chat-id <CHAT_ID> --file msg.
 # 그 방의 공지 읽기(§8-7) — 시킬 때만
 python3 scripts/kakao-send.py --chat-id <CHAT_ID> --notice
 # 답장(§8-3)·멘션(§8-4): --file 하나와만
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file reply.txt --reply-to <원글 logId> --me <USER_ID> --send
-python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt --mention "<그 방에 보이는 이름>" --me <USER_ID> --dry-run
+python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file reply.txt --reply-to <원글 logId> --send
+python3 scripts/kakao-send.py --window "<창 제목>" --chat-id <CHAT_ID> --file msg.txt --mention "<그 방에 보이는 이름>" --dry-run
 python3 scripts/kakao-send.py --chat-id <CHAT_ID> --file msg.txt --mention-user <그 사람 USER_ID> --send
 ```
 
@@ -505,14 +437,11 @@ mkdir -p ~/.cache/kakaocli-skill && cp scripts/kakao-ime-watch.py ~/.cache/kakao
 ## 점검
 
 - [ ] 전체 디스크 접근 권한을 줬는가
-- [ ] 빈 계정 해시(`31bca020...`)를 골라내고 활성 해시를 썼는가
-- [ ] 조회를 `kakao_db.py`(§7)로 했는가 — kakaocli에 `--key`를 넘기면 열쇠가 프로세스 명령줄(`ps`·`pgrep -f`)에 보인다(§4)
-- [ ] 키를 화면에 찍지 않았는가 — `--key`를 안 받는 스크립트(`extract-photos.py`)에 넘겨 usage 에러로 새지 않았는가. 샜다면 세션 .jsonl 치환까지 했는가(§4)
-- [ ] 타임스탬프를 KST로 변환했는가 (`--json`은 UTC, `query`는 `'+9 hours'`)
-- [ ] `text`가 `null`인 행을 방어했는가
-- [ ] 발신자 이름이 필요하면 `NTUser` 조인을 썼는가
-- [ ] **`GROUP BY m.logId`로 묶었는가** (안 묶으면 건수가 몇 배로 부풀려진다)
-- [ ] 반복 조회라면 `KAKAO_DB_KEY`·`KAKAO_DB_PATH`를 env 파일(권한 600)에 두고 `--db`를 넘겼는가, 파일 내용을 화면에 찍지 않았는가(§7)
+- [ ] `kakao_db.py setup`이 `3/3`까지 갔는가(안 됐으면 `status`)
+- [ ] 조회를 `kakao_db.py`(§3)로 했는가 — `kakaocli … --key`는 열쇠가 프로세스 명령줄(`ps`·`pgrep -f`)에 보인다(§4)
+- [ ] 열쇠·user ID를 화면에 찍지 않았는가. 샜다면 세션 .jsonl 치환까지 했는가(§4)
+- [ ] SQL로 직접 읽은 시각을 KST로 바꿨는가(`'+9 hours'`)
+- [ ] 이름을 SQL 조인으로 붙였다면 **`GROUP BY m.logId`로 묶었는가** (안 묶으면 건수가 몇 배로 부풀려진다)
 - [ ] 오픈채팅에서 누가 누구에게 답했는지 판정할 때 순서가 아니라 `scope=3`·`threadId`를 봤는가(§5)
 - [ ] 큰 ID를 JS로 받는다면 `CAST(... AS TEXT)`로 받았는가, 보내는 중 임시 줄(`logId` INT64 최대)을 뺐는가(§5)
 - [ ] 보낼 때 창이 열려 있고 입력칸이 비었는가, 실제 전송에 `--send`를 붙였는가, 처음이면 `--dry-run`부터, 성공은 `SENT_OK`(DB 확인)로만 판단했는가, 글은 `CONTENT SAME`까지 봤고 보낼 파일을 직전에 새로 썼는가(§8)

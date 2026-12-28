@@ -587,7 +587,7 @@ def prepare(ap: argparse.ArgumentParser, a: argparse.Namespace) -> int | None:
     need_db = look or a.send or special or not a.window
     if me or need_db:
         if not me:
-            emit('FAIL NO_USER_ID (--me, 프로필의 user_env, 또는 KAKAO_USER_ID)')
+            emit('FAIL NO_USER_ID — `kakao_db.py setup`을 먼저 한다(또는 --me, 프로필의 user_env, KAKAO_USER_ID)')
             return 1
         try:
             key = prof.key(me)
