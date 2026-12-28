@@ -2,8 +2,8 @@
 
 ## kakaocli
 
-`scripts/derive-key.py`는 kakaocli의 `Sources/KakaoCore/Database/KeyDerivation.swift`를 옮긴 것이다.
-`scripts/recover-uid.py`는 같은 저장소 `DeviceInfo.swift`의 user ID 복구 방식을 다시 짠 것이다.
+`scripts/kakao_account.py`의 `secure_key`·`database_name`은 kakaocli의 `Sources/KakaoCore/Database/KeyDerivation.swift`를 옮긴 것이다.
+같은 파일의 기기 UUID·DB 파일·계정 해시·user ID 찾기는 `DeviceInfo.swift`의 방식을, `scripts/kakao_db.py`의 DB 여는 순서는 `DatabaseReader.swift`를 다시 짠 것이다.
 
 출처: https://github.com/silver-flight-group/kakaocli
 
