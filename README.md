@@ -62,7 +62,7 @@ cd ~/skills/kakaocli-skill
 - `setup`이 막히면 `/usr/bin/python3 scripts/kakao_db.py status`가 빠진 것을 알려 준다. 나온 말마다 할 일은 SKILL.md §2에 있다.
 - **명령은 `/usr/bin/python3`로 돌린다.** `sqlcipher3`는 깐 파이썬에서만 불린다. 그냥 `python3`라고 치면 Homebrew 파이썬이 잡힐 수 있다.
 - **Homebrew `sqlcipher`가 이미 있으면** 2번은 건너뛰어도 된다. 그대로 찾아 쓴다.
-- 애플 칩 맥, macOS 27에서 시험했다. **인텔 맥과 macOS 12.7은 지원 예정, 실제 맥 시험 대기**다.
+- 애플 칩 맥, macOS 27에서 시험했다. **인텔 맥, macOS 12.7에서는 설치·읽기·글 보내기·답장을 확인했고**(2026-12-31), 사진·파일·멘션은 아직 시험하지 않았다.
 - **예전에 kakaocli로 설치했다면**: 만들어 둔 env 파일과 `KAKAO_ENV_FILE`은 그대로 쓴다. 바뀐 것은 `derive-key.py`·`recover-uid.py`·`pick-account-hash.sh`가 `kakao_db.py setup` 하나로 합쳐진 것이다. kakaocli는 두어도 되고 지워도 된다. 지울 때 Homebrew `sqlcipher`도 함께 지워지면 위 2번을 한다.
 - **화면 키보드를 안 쓰면 누름 기록 프로그램(`kakao-click-watch`)은 필요 없다.** 기본 설정 그대로 쓴다.
 - 맥의 손쉬운 사용 「화면 키보드」로 글자를 치는 사람만 [references/onscreen-keyboard.md](references/onscreen-keyboard.md)를 보고 계정 설정 `"osk": true`(계정 설정을 안 쓰면 환경변수 `KAKAO_OSK=1`)와 누름 기록기를 켠다.
