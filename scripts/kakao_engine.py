@@ -188,7 +188,7 @@ def _lsappinfo(*args: str) -> str:
 
 
 _ASN = re.compile(r'ASN:0x[0-9a-f]+-0x[0-9a-f]+')
-_PID = re.compile(r'\bpid\s*=\s*(\d+)')
+_PID = re.compile(r'\bpid"?\s*=\s*(\d+)')   # macOS 12는 "pid"=385처럼 따옴표를 붙인다
 
 
 def _asn_pid(text: str) -> int:
